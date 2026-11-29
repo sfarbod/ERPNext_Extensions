@@ -133,6 +133,25 @@ class TestMfgCostAbsorptionEligibility(unittest.TestCase):
 		self.assertEqual(controls, {"CTRL-A", "CTRL-B"})
 		self.assertIn(("DocType", mod.MFG_COST_EXPENSE_POOL), calls)
 
+	def test_missing_expense_pool_doctype_does_not_activate_exemption(self):
+		"""Empty control discovery must keep the exemption inactive."""
+		from erpnext_extensions.costing import journal_entry_cost_absorption as mod
+
+		doc = _doc(
+			accounts=[
+				_row(account="CTRL-A", debit=50),
+				_row(account="DEP", credit=50, account_type="Depreciation"),
+			]
+		)
+		with patch(
+			"erpnext_extensions.costing.journal_entry_cost_absorption.frappe.db.exists",
+			side_effect=lambda dt, dn=None, *a, **k: (
+				True if dt == MONTHLY_FG_COST_CALCULATION else False
+			),
+		), patch.object(mod.frappe, "get_all", return_value=[]):
+			self.assertFalse(is_mfg_cost_expense_absorption_je(doc))
+			self.assertEqual(mod._control_accounts_for_source(f"{MFGCC_NAME_PREFIX}2026-00006"), set())
+
 
 class TestMfgCostAbsorptionJournalEntryValidate(unittest.TestCase):
 	@classmethod
