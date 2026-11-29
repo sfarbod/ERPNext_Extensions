@@ -110,6 +110,29 @@ class TestMfgCostAbsorptionEligibility(unittest.TestCase):
 		):
 			self.assertTrue(is_mfg_cost_expense_absorption_je(doc))
 
+	def test_control_accounts_lookup_uses_doctype_exists_correctly(self):
+		"""Regression: exists(doctype_only) must not short-circuit control discovery."""
+		from erpnext_extensions.costing import journal_entry_cost_absorption as mod
+
+		calls = []
+
+		def fake_exists(dt, dn=None, *args, **kwargs):
+			calls.append((dt, dn))
+			if dt == "DocType" and dn == mod.MFG_COST_EXPENSE_POOL:
+				return True
+			# Bug pattern: exists("MFG Cost Expense Pool") with dn=None must not be used
+			# as a successful DocType presence check.
+			if dt == mod.MFG_COST_EXPENSE_POOL and dn is None:
+				return None
+			return True
+
+		with patch.object(mod.frappe.db, "exists", side_effect=fake_exists), patch.object(
+			mod.frappe, "get_all", return_value=["CTRL-A", "CTRL-B"]
+		):
+			controls = mod._control_accounts_for_source(f"{MFGCC_NAME_PREFIX}2026-00006")
+		self.assertEqual(controls, {"CTRL-A", "CTRL-B"})
+		self.assertIn(("DocType", mod.MFG_COST_EXPENSE_POOL), calls)
+
 
 class TestMfgCostAbsorptionJournalEntryValidate(unittest.TestCase):
 	@classmethod
