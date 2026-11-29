@@ -292,7 +292,11 @@ extend_doctype_class = {
 		"erpnext_extensions.advance_accounts.payment_entry_override.PaymentEntryAdvanceAccounts"
 	],
 	"Journal Entry": [
-		"erpnext_extensions.advance_accounts.journal_entry_override.JournalEntryAdvanceAccounts"
+		"erpnext_extensions.advance_accounts.journal_entry_override.JournalEntryAdvanceAccounts",
+		# Cost absorption JE may credit Expense accounts typed Depreciation without
+		# becoming a Depreciation Entry / Asset schedule posting. See
+		# ``costing/journal_entry_cost_absorption.py``.
+		"erpnext_extensions.costing.journal_entry_cost_absorption.JournalEntryCostAbsorption",
 	],
 	"Payment Reconciliation": [
 		"erpnext_extensions.advance_accounts.payment_reconciliation_override.PaymentReconciliationAdvanceAccounts"
