@@ -56,7 +56,10 @@ def _has_asset_reference(doc) -> bool:
 
 
 def _control_accounts_for_source(source: str) -> set[str]:
-	if not source or not frappe.db.exists(MFG_COST_EXPENSE_POOL):
+	if not source:
+		return set()
+	# Guard DocType presence correctly: exists(dt) alone is not a DocType check.
+	if not frappe.db.exists("DocType", MFG_COST_EXPENSE_POOL):
 		return set()
 	rows = frappe.get_all(
 		MFG_COST_EXPENSE_POOL,

@@ -110,6 +110,48 @@ class TestMfgCostAbsorptionEligibility(unittest.TestCase):
 		):
 			self.assertTrue(is_mfg_cost_expense_absorption_je(doc))
 
+	def test_control_accounts_lookup_uses_doctype_exists_correctly(self):
+		"""Regression: exists(doctype_only) must not short-circuit control discovery."""
+		from erpnext_extensions.costing import journal_entry_cost_absorption as mod
+
+		calls = []
+
+		def fake_exists(dt, dn=None, *args, **kwargs):
+			calls.append((dt, dn))
+			if dt == "DocType" and dn == mod.MFG_COST_EXPENSE_POOL:
+				return True
+			# Bug pattern: exists("MFG Cost Expense Pool") with dn=None must not be used
+			# as a successful DocType presence check.
+			if dt == mod.MFG_COST_EXPENSE_POOL and dn is None:
+				return None
+			return True
+
+		with patch.object(mod.frappe.db, "exists", side_effect=fake_exists), patch.object(
+			mod.frappe, "get_all", return_value=["CTRL-A", "CTRL-B"]
+		):
+			controls = mod._control_accounts_for_source(f"{MFGCC_NAME_PREFIX}2026-00006")
+		self.assertEqual(controls, {"CTRL-A", "CTRL-B"})
+		self.assertIn(("DocType", mod.MFG_COST_EXPENSE_POOL), calls)
+
+	def test_missing_expense_pool_doctype_does_not_activate_exemption(self):
+		"""Empty control discovery must keep the exemption inactive."""
+		from erpnext_extensions.costing import journal_entry_cost_absorption as mod
+
+		doc = _doc(
+			accounts=[
+				_row(account="CTRL-A", debit=50),
+				_row(account="DEP", credit=50, account_type="Depreciation"),
+			]
+		)
+		with patch(
+			"erpnext_extensions.costing.journal_entry_cost_absorption.frappe.db.exists",
+			side_effect=lambda dt, dn=None, *a, **k: (
+				True if dt == MONTHLY_FG_COST_CALCULATION else False
+			),
+		), patch.object(mod.frappe, "get_all", return_value=[]):
+			self.assertFalse(is_mfg_cost_expense_absorption_je(doc))
+			self.assertEqual(mod._control_accounts_for_source(f"{MFGCC_NAME_PREFIX}2026-00006"), set())
+
 
 class TestMfgCostAbsorptionJournalEntryValidate(unittest.TestCase):
 	@classmethod
