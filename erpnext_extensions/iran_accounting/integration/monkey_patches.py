@@ -29,6 +29,7 @@ def apply_monkey_patches():
 		_patch_stock_entry_jc_component_return()
 		_patch_job_card_alternative_transfer()
 		_patch_bom_operations_cost()
+		_patch_erpnext_compat_v1660()
 		_patch_subcontracting_receipt_get_gl_entries()
 		_patch_general_ledger()
 		_patch_accounts_controller()
@@ -56,6 +57,11 @@ def apply_monkey_patches():
 	_patch_job_card_alternative_transfer()
 	# Idempotent: ERPNext #68700 / PR #68701 — semi-FG corrective cost ZeroDivision.
 	_patch_bom_operations_cost()
+	# TEMPORARY ERPNext COMPATIBILITY FIX (v5.8.12)
+	# Upstream issues: ERPNext #70027 (PR #70192), #69519 (PR #69885)
+	# Target ERPNext version: 16.60.x
+	# REMOVE once installed ERPNext includes both official fixes.
+	_patch_erpnext_compat_v1660()
 	# Idempotent: ERPNext #59476 compat — PR Additional Discount × PI landed cost.
 	_patch_pr_pi_landed_cost_compat()
 	# Idempotent: FA PR GL debit includes amount_difference_with_purchase_invoice.
@@ -244,6 +250,17 @@ def _patch_bom_operations_cost():
 	from erpnext_extensions.stock_extensions.bom_operations_cost.patch import apply_patch
 
 	apply_patch()
+
+
+def _patch_erpnext_compat_v1660():
+	# TEMPORARY ERPNext COMPATIBILITY FIX
+	# Upstream issues: ERPNext #70027 / PR #70192 and #69519 / PR #69885
+	# Target ERPNext version: 16.60.x
+	# REMOVE this compatibility code once the installed ERPNext release
+	# includes the official fixes and regression tests confirm equivalent behavior.
+	from erpnext_extensions.stock_extensions.erpnext_compat_v1660 import apply_all
+
+	apply_all()
 
 
 def _run_irr_pipeline_after_ral(account_repost_doc: str) -> None:
