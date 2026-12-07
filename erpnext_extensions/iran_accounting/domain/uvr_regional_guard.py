@@ -77,6 +77,8 @@ _SUPPORTED_ERPNEXT_MINOR = frozenset(
 		"16.54",
 		"16.55",
 		"16.60",
+		"16.61",
+		"16.62",
 	}
 )
 _SUPPORTED_FRAPPE_MINOR = frozenset(
@@ -93,6 +95,9 @@ _SUPPORTED_FRAPPE_MINOR = frozenset(
 		"16.53",
 		"16.54",
 		"16.60",
+		"16.61",
+		"16.62",
+		"16.63",
 	}
 )
 
