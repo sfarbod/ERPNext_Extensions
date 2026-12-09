@@ -21,13 +21,16 @@ from erpnext_extensions.iran_accounting.fg_cost_allocation.allocate import (
 from erpnext_extensions.iran_accounting.fg_cost_allocation.gl_extract import (
 	extract_pools_for_rules,
 	load_enabled_rules,
+	parse_excluded_source_vouchers,
 )
 from erpnext_extensions.iran_accounting.fg_cost_allocation.normalize import apply_normalization
 from erpnext_extensions.iran_accounting.fg_cost_allocation.period import resolve_persian_month
 from erpnext_extensions.iran_accounting.fg_cost_allocation.persist import (
 	clear_details,
+	clear_expense_pool_details,
 	persist_all,
 	persist_exceptions,
+	persist_expense_pools_only,
 	persist_reconciliation_checks,
 	write_revision_log,
 )
@@ -127,7 +130,12 @@ def run_calculation(monthly_name: str, *, retain_overrides: bool | None = None, 
 	try:
 		# Persist NEW revision first; only clear previous on success
 		rules = load_enabled_rules(settings.name)
-		extract = extract_pools_for_rules(doc.company, period, rules)
+		excluded_vouchers = parse_excluded_source_vouchers(
+			getattr(settings, "excluded_source_vouchers", None)
+		)
+		extract = extract_pools_for_rules(
+			doc.company, period, rules, excluded_vouchers=excluded_vouchers
+		)
 		pools = extract.pools
 		excluded = extract.excluded_net
 
@@ -417,6 +425,210 @@ def calculate_monthly(name: str, retain_overrides: int | None = None):
 	action = "Recalculate" if cint(doc.revision) > 0 else "Calculate"
 	retain = None if retain_overrides is None else bool(cint(retain_overrides))
 	return run_calculation(name, retain_overrides=retain, action=action)
+
+
+@frappe.whitelist()
+def rebuild_expense_pools(name: str):
+	"""Rebuild Expense Pool (+ GL Line) aggregation only for an existing revision.
+
+	Re-reads the revision's already-matched MFG Cost GL Lines (original eligible
+	source set) and regroups them by Account × Department × Cost Center.
+
+	Does NOT recalculate production costing, batch/product allocations, MCA,
+	Stock Entries, Journal Entries, or GL Entries. Monthly calculation totals
+	for production allocation are preserved unchanged.
+
+	New full Calculate/Recalculate runs use extract_pools_for_rules (current GL).
+	"""
+	from collections import defaultdict
+
+	from erpnext_extensions.iran_accounting.fg_cost_allocation.gl_extract import (
+		ExpensePoolSnapshot,
+		GLLineSnapshot,
+		RuleSpec,
+		build_pools_from_rule_lines,
+	)
+
+	doc = frappe.get_doc("Monthly FG Cost Calculation", name)
+	doc.check_permission("write")
+
+	if cint(doc.is_consumed):
+		frappe.throw(_("Cannot rebuild Expense Pools on a consumed Monthly FG Cost Calculation."))
+	if doc.status == "Locked":
+		frappe.throw(_("Calculation is Locked. Unlock before rebuilding Expense Pools."))
+	if cint(doc.revision) <= 0:
+		frappe.throw(_("No calculated revision exists. Run Calculate before rebuilding Expense Pools."))
+
+	period = resolve_persian_month(doc.company, cint(doc.persian_year), cint(doc.persian_month))
+	revision = cint(doc.revision)
+	currency = doc.currency or frappe.get_cached_value("Company", doc.company, "default_currency")
+
+	# Snapshot frozen costing totals / counts that must remain unchanged.
+	frozen = {
+		"status": doc.status,
+		"revision": revision,
+		"is_consistent": cint(doc.is_consistent),
+		"total_identified_expenses": flt(doc.total_identified_expenses),
+		"total_allocated_expenses": flt(doc.total_allocated_expenses),
+		"unallocated_amount": flt(doc.unallocated_amount),
+		"total_monthly_normalized_qty": flt(doc.total_monthly_normalized_qty),
+		"batch_count": cint(doc.batch_count),
+		"product_count": cint(doc.product_count),
+		"share_variance": flt(doc.share_variance),
+		"excluded_gl_amount": flt(doc.excluded_gl_amount),
+		"rule_count": cint(doc.rule_count),
+	}
+	before_pool_count = cint(doc.pool_count)
+	before_gl_count = cint(doc.gl_entry_count)
+
+	old_pools = frappe.get_all(
+		"MFG Cost Expense Pool",
+		filters={"monthly_calculation": doc.name, "revision": revision},
+		fields=["name", "settings_rule", "account", "account_control", "department", "cost_center"],
+	)
+	old_by_name = {p.name: p for p in old_pools}
+
+	gl_rows = frappe.get_all(
+		"MFG Cost GL Line",
+		filters={"monthly_calculation": doc.name, "revision": revision},
+		fields=[
+			"expense_pool",
+			"gl_entry",
+			"voucher_type",
+			"voucher_no",
+			"posting_date",
+			"account",
+			"cost_center",
+			"department",
+			"debit",
+			"credit",
+			"net_amount",
+			"remarks",
+		],
+		order_by="posting_date asc, name asc",
+	)
+	if not gl_rows:
+		frappe.throw(_("No MFG Cost GL Line rows found to rebuild Expense Pools from."))
+
+	# Group original matched lines by settings_rule, then split by GL dimensions.
+	lines_by_rule: dict[str, list[GLLineSnapshot]] = defaultdict(list)
+	rule_meta: dict[str, RuleSpec] = {}
+	for row in gl_rows:
+		old = old_by_name.get(row.expense_pool)
+		if not old:
+			continue
+		rule_name = old.settings_rule or ""
+		if rule_name and rule_name not in rule_meta:
+			rule_meta[rule_name] = RuleSpec(
+				name=rule_name,
+				account=old.account or row.account,
+				cost_center="",
+				department="",
+				enabled=1,
+				account_control=(old.account_control or ""),
+			)
+		debit = Decimal(str(flt(row.debit)))
+		credit = Decimal(str(flt(row.credit)))
+		lines_by_rule[rule_name].append(
+			GLLineSnapshot(
+				gl_entry=row.gl_entry,
+				voucher_type=row.voucher_type or "",
+				voucher_no=row.voucher_no or "",
+				posting_date=row.posting_date,
+				account=row.account,
+				cost_center=(row.cost_center or "").strip(),
+				department=(row.department or "").strip(),
+				debit=debit,
+				credit=credit,
+				net_amount=debit - credit,
+				remarks=row.remarks or "",
+			)
+		)
+
+	pools: list[ExpensePoolSnapshot] = []
+	for rule_name in sorted(lines_by_rule.keys()):
+		rule = rule_meta.get(rule_name) or RuleSpec(
+			name=rule_name or "unknown",
+			account=lines_by_rule[rule_name][0].account,
+			cost_center="",
+			department="",
+			enabled=1,
+		)
+		pools.extend(build_pools_from_rule_lines(rule, lines_by_rule[rule_name]))
+
+	# Preserve previously recorded allocated_amount where the concrete pool key
+	# still matches existing Batch Expense rows (costing left untouched).
+	# Batch Expense has no settings_rule field — key by account/cc/dept and also
+	# attach settings_rule from the old Expense Pool when present.
+	pool_rule_by_name = {p.name: (p.settings_rule or "") for p in old_pools}
+	allocated_by_pool_key: dict[tuple[str, str, str, str], Decimal] = {}
+	for row in frappe.get_all(
+		"MFG Cost Batch Expense Allocation",
+		filters={"monthly_calculation": doc.name, "revision": revision},
+		fields=["account", "cost_center", "department", "expense_pool", "allocated_amount"],
+	):
+		rule_name = pool_rule_by_name.get(row.expense_pool or "", "")
+		pkey = (
+			row.account,
+			row.cost_center or "",
+			row.department or "",
+			rule_name,
+		)
+		allocated_by_pool_key[pkey] = allocated_by_pool_key.get(pkey, Decimal("0")) + Decimal(
+			str(flt(row.allocated_amount))
+		)
+		# Fallback key without settings_rule for dimension-only matching.
+		pkey2 = (row.account, row.cost_center or "", row.department or "", "")
+		if not rule_name:
+			allocated_by_pool_key[pkey2] = allocated_by_pool_key.get(pkey2, Decimal("0")) + Decimal(
+				str(flt(row.allocated_amount))
+			)
+
+	deleted = clear_expense_pool_details(doc.name, revision)
+	created = persist_expense_pools_only(
+		monthly_name=doc.name,
+		revision=revision,
+		period=period,
+		currency=currency,
+		pools=pools,
+		allocated_by_pool_key=allocated_by_pool_key,
+	)
+
+	# Presentation counters for Expense Pool only — do not rewrite costing totals.
+	doc.pool_count = len(pools)
+	doc.gl_entry_count = sum(p.gl_entry_count for p in pools)
+	doc.rule_count = frozen["rule_count"]
+	doc.excluded_gl_amount = frozen["excluded_gl_amount"]
+	# Restore frozen production / allocation totals explicitly.
+	doc.status = frozen["status"]
+	doc.revision = frozen["revision"]
+	doc.is_consistent = frozen["is_consistent"]
+	doc.total_identified_expenses = frozen["total_identified_expenses"]
+	doc.total_allocated_expenses = frozen["total_allocated_expenses"]
+	doc.unallocated_amount = frozen["unallocated_amount"]
+	doc.total_monthly_normalized_qty = frozen["total_monthly_normalized_qty"]
+	doc.batch_count = frozen["batch_count"]
+	doc.product_count = frozen["product_count"]
+	doc.share_variance = frozen["share_variance"]
+	doc.save(ignore_permissions=True)
+	frappe.db.commit()
+
+	pool_net = sum((p.monthly_net_expense for p in pools), Decimal("0"))
+	return {
+		"monthly_calculation": doc.name,
+		"revision": revision,
+		"deleted": deleted,
+		"created": created,
+		"before_pool_count": before_pool_count,
+		"after_pool_count": len(pools),
+		"before_gl_entry_count": before_gl_count,
+		"after_gl_entry_count": sum(p.gl_entry_count for p in pools),
+		"pool_monthly_net_expense_sum": float(pool_net),
+		"frozen_total_identified_expenses": frozen["total_identified_expenses"],
+		"frozen_total_allocated_expenses": frozen["total_allocated_expenses"],
+		"source": "existing_matched_gl_lines",
+		"costing_untouched": 1,
+	}
 
 
 @frappe.whitelist()
