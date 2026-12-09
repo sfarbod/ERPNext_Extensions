@@ -23,6 +23,8 @@
   "item_primary_uoms",
   "section_rules",
   "expense_account_dimension_rules",
+  "section_exclusions",
+  "excluded_source_vouchers",
   "section_audit",
   "rule_generation_summary",
   "uom_validation_summary",
@@ -108,6 +110,17 @@
    "fieldtype": "Table",
    "label": "Expense Account Dimension Rules",
    "options": "Expense Account Dimension Rule"
+  },
+  {
+   "fieldname": "section_exclusions",
+   "fieldtype": "Section Break",
+   "label": "Source Exclusions"
+  },
+  {
+   "description": "One voucher name per line (Stock Entry, Stock Reconciliation, Subcontracting Receipt, etc.). GL lines from these vouchers are excluded from Expense Pool extraction. Source documents and GL Entries are not modified.",
+   "fieldname": "excluded_source_vouchers",
+   "fieldtype": "Long Text",
+   "label": "Excluded Source Vouchers"
   },
   {
    "fieldname": "section_audit",

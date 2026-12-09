@@ -8,6 +8,22 @@ Matching semantics (critical):
   - Blank Cost Center on a rule means DO NOT FILTER on Cost Center (any GL Cost Center matches).
   - Blank is NOT an exact-empty match against GL Entry dimensions.
 
+Expense Pool aggregation (critical):
+  - After rule matching, pools are grouped by concrete GL dimensions:
+    (account, department, cost_center).
+  - Distinct Cost Centers under the same Account + Department MUST remain
+    separate Expense Pool records (never collapsed into a blank rule Cost Center).
+  - Distinct Departments under the same Account + Cost Center MUST remain separate.
+  - Within each dimension group:
+      gross_debit = SUM(debit), gross_credit = SUM(credit),
+      net_balance = gross_debit − gross_credit,
+      eligible_amount = MAX(net_balance, 0).
+  - Only groups with eligible_amount > 0 become Expense Pool rows.
+  - Credits offset debits only inside the same dimensional key (never across
+    Cost Centers / Departments). Zero/negative nets do not create pools.
+  - Optional excluded_source_vouchers (settings) drop those vouchers' GL lines
+    before matching; source documents are not modified.
+
 Overlap policy:
   - Active rules whose match-sets can intersect are overlapping.
   - A GL Entry that matches multiple enabled rules is NOT allocated to any pool
@@ -239,10 +255,28 @@ def load_enabled_rules(settings_name: str) -> list[RuleSpec]:
 	]
 
 
+def parse_excluded_source_vouchers(raw) -> set[str]:
+	"""Parse settings excluded_source_vouchers (one name per line / comma-separated)."""
+	out: set[str] = set()
+	for part in (raw or "").replace(",", "\n").splitlines():
+		name = _norm(part)
+		if name:
+			out.add(name)
+	return out
+
+
 def extract_pools_for_rules(
-	company: str, period: ResolvedPeriod, rules: list[RuleSpec]
+	company: str,
+	period: ResolvedPeriod,
+	rules: list[RuleSpec],
+	*,
+	excluded_vouchers: set[str] | None = None,
 ) -> ExtractResult:
-	"""Bulk-fetch GL once, then assign lines using optional dimension filters."""
+	"""Bulk-fetch GL once, then assign lines using optional dimension filters.
+
+	Expense Pool amounts use remaining-debit-only eligibility:
+	eligible = MAX(SUM(debit) - SUM(credit), 0) per (account, department, cost_center).
+	"""
 	if not rules:
 		return ExtractResult(
 			pools=[],
@@ -253,6 +287,7 @@ def extract_pools_for_rules(
 
 	overlap_pairs = detect_overlapping_rules(rules)
 	accounts = sorted({r.account for r in rules if r.account})
+	excluded = { _norm(v) for v in (excluded_vouchers or set()) if _norm(v) }
 	rows = frappe.db.sql(
 		"""
 		SELECT
@@ -285,16 +320,21 @@ def extract_pools_for_rules(
 
 	snapshots: list[GLLineSnapshot] = []
 	total_account_net = Decimal("0")
+	voucher_excluded_net = Decimal("0")
 	for r in rows:
 		debit = Decimal(str(flt(r.debit)))
 		credit = Decimal(str(flt(r.credit)))
 		net = debit - credit
+		voucher_no = _norm(r.voucher_no)
+		if excluded and voucher_no in excluded:
+			voucher_excluded_net += net
+			continue
 		total_account_net += net
 		snapshots.append(
 			GLLineSnapshot(
 				gl_entry=r.gl_entry,
 				voucher_type=r.voucher_type or "",
-				voucher_no=r.voucher_no or "",
+				voucher_no=voucher_no,
 				posting_date=r.posting_date,
 				account=r.account,
 				cost_center=_norm(r.cost_center),
@@ -317,28 +357,68 @@ def extract_pools_for_rules(
 		lines = lines_by_rule.get(rule.name, [])
 		if not lines:
 			continue
-		pool = ExpensePoolSnapshot(
-			settings_rule=rule.name,
-			account=rule.account,
-			cost_center=rule.cost_center or "",
-			department=rule.department or "",
-			lines=list(lines),
-			gl_entry_count=len(lines),
-			account_control=rule.account_control or "",
-		)
-		for line in lines:
-			pool.monthly_debit += line.debit
-			pool.monthly_credit += line.credit
-			pool.monthly_net_expense += line.net_amount
-		pools.append(pool)
+		# One rule may match many GL dimension combinations. Aggregate by the
+		# concrete GL Account × Department × Cost Center — never collapse
+		# distinct Cost Centers (or Departments) into the rule's blank filter.
+		pools.extend(build_pools_from_rule_lines(rule, lines))
 
 	has_conflicts = bool(overlap_pairs) or bool(overlapping_gl)
 	return ExtractResult(
 		pools=pools,
-		excluded_net=unmatched_net,
+		# Unmatched after filters + voucher exclusions (informational).
+		excluded_net=unmatched_net + voucher_excluded_net,
 		matched_net=matched_net,
 		total_account_net=total_account_net,
 		overlapping_rule_pairs=overlap_pairs,
 		overlapping_gl_entries=overlapping_gl,
 		has_overlap_conflicts=has_conflicts,
 	)
+
+
+def pool_grouping_key(line: GLLineSnapshot) -> tuple[str, str, str]:
+	"""Mandatory Expense Pool aggregation key from source GL dimensions."""
+	return (_norm(line.account), _norm(line.department), _norm(line.cost_center))
+
+
+def build_pools_from_rule_lines(rule: RuleSpec, lines: list[GLLineSnapshot]) -> list[ExpensePoolSnapshot]:
+	"""Build one Expense Pool per Account × Department × Cost Center group.
+
+	Rule filters select which GL lines belong to the rule. Pool headers use the
+	actual GL dimension values so blank rule Cost Center / Department never
+	merges distinct GL dimensions into a single pool row.
+
+	Remaining-debit-only: eligible_amount = MAX(gross_debit - gross_credit, 0).
+	Groups with eligible_amount == 0 do not create Expense Pool rows (no negative
+	or credit-only pools). Gross debit/credit are retained for audit; monthly_net
+	expense is the eligible remaining debit balance.
+	"""
+	if not lines:
+		return []
+
+	grouped: dict[tuple[str, str, str], list[GLLineSnapshot]] = defaultdict(list)
+	for line in lines:
+		grouped[pool_grouping_key(line)].append(line)
+
+	pools: list[ExpensePoolSnapshot] = []
+	for account, department, cost_center in sorted(grouped.keys()):
+		group_lines = grouped[(account, department, cost_center)]
+		gross_debit = sum((line.debit for line in group_lines), Decimal("0"))
+		gross_credit = sum((line.credit for line in group_lines), Decimal("0"))
+		net_balance = gross_debit - gross_credit
+		eligible = net_balance if net_balance > 0 else Decimal("0")
+		if eligible <= 0:
+			continue
+		pool = ExpensePoolSnapshot(
+			settings_rule=rule.name,
+			account=account,
+			cost_center=cost_center,
+			department=department,
+			lines=list(group_lines),
+			gl_entry_count=len(group_lines),
+			account_control=rule.account_control or "",
+			monthly_debit=gross_debit,
+			monthly_credit=gross_credit,
+			monthly_net_expense=eligible,
+		)
+		pools.append(pool)
+	return pools

@@ -247,10 +247,18 @@ def persist_all(
 		"remarks",
 	]
 
-	# precompute pool allocated from batch_expenses
-	alloc_by_rule: dict[str, Decimal] = {}
+	# Precompute allocated amount per concrete pool key.
+	# One settings_rule can produce multiple Account×Department×Cost Center pools;
+	# never attribute the whole rule total to each split pool.
+	alloc_by_pool_key: dict[tuple[str, str, str, str], Decimal] = {}
 	for bx in batch_expenses:
-		alloc_by_rule[bx.settings_rule] = alloc_by_rule.get(bx.settings_rule, Decimal("0")) + bx.allocated_amount
+		pkey = (
+			bx.account,
+			bx.cost_center or "",
+			bx.department or "",
+			bx.settings_rule or "",
+		)
+		alloc_by_pool_key[pkey] = alloc_by_pool_key.get(pkey, Decimal("0")) + bx.allocated_amount
 
 	acct_names = _account_name_map(
 		{
@@ -265,7 +273,10 @@ def persist_all(
 		key = (pool.account, pool.cost_center or "", pool.department or "", pool.settings_rule)
 		pool_map[key] = pname
 		pool_map[(pool.account, pool.cost_center or "", pool.department or "")] = pname
-		allocated = alloc_by_rule.get(pool.settings_rule, Decimal("0"))
+		allocated = alloc_by_pool_key.get(
+			(pool.account, pool.cost_center or "", pool.department or "", pool.settings_rule or ""),
+			Decimal("0"),
+		)
 		pool_ac = getattr(pool, "account_control", "") or ""
 		pool_rows.append(
 			[
@@ -334,6 +345,7 @@ def persist_all(
 	_bulk(DETAIL_DOCTYPE_MAP["gl_line"], gl_fields, gl_rows)
 
 	# --- batches ---
+
 	batch_fields = [
 		"name",
 		"creation",
@@ -853,6 +865,183 @@ def persist_all(
 	_bulk(DETAIL_DOCTYPE_MAP["account_dimension_summary"], ads_fields, ads_rows)
 
 	return {"pools": pool_map, "batches": batch_map, "products": product_map}
+
+
+def clear_expense_pool_details(monthly_name: str, revision: int) -> dict[str, int]:
+	"""Remove Expense Pool + GL Line rows for one revision.
+
+	Uses the DocType delete API (frappe.db.delete). Does not touch
+	batch/product/allocation/revision rows or the Monthly header.
+	"""
+	rev = cint(revision)
+	filters = {"monthly_calculation": monthly_name, "revision": rev}
+	deleted = {"gl_line": 0, "expense_pool": 0}
+	# GL lines first (they reference expense_pool by name, but are not child tables).
+	for key in ("gl_line", "expense_pool"):
+		dt = DETAIL_DOCTYPE_MAP[key]
+		deleted[key] = frappe.db.count(dt, filters)
+		frappe.db.delete(dt, filters)
+	return deleted
+
+
+def persist_expense_pools_only(
+	*,
+	monthly_name: str,
+	revision: int,
+	period: ResolvedPeriod,
+	currency: str,
+	pools: list[ExpensePoolSnapshot],
+	allocated_by_pool_key: dict[tuple[str, str, str, str], Decimal] | None = None,
+) -> dict[str, int]:
+	"""Persist Expense Pool + GL Line rows only (no costing allocation rewrite)."""
+	reset_detail_name_cache()
+	rev = cint(revision)
+	company = period.company
+	user = frappe.session.user
+	ts = now()
+	alloc_map = allocated_by_pool_key or {}
+
+	pool_fields = [
+		"name",
+		"creation",
+		"modified",
+		"owner",
+		"modified_by",
+		"docstatus",
+		"idx",
+		"monthly_calculation",
+		"revision",
+		"company",
+		"persian_year",
+		"persian_month",
+		"start_date",
+		"end_date",
+		"settings_rule",
+		"account",
+		"account_name",
+		"account_control",
+		"account_control_name",
+		"cost_center",
+		"department",
+		"monthly_debit",
+		"monthly_credit",
+		"monthly_net_expense",
+		"gl_entry_count",
+		"allocated_amount",
+		"unallocated_amount",
+		"currency",
+	]
+	gl_fields = [
+		"name",
+		"creation",
+		"modified",
+		"owner",
+		"modified_by",
+		"docstatus",
+		"idx",
+		"monthly_calculation",
+		"expense_pool",
+		"revision",
+		"company",
+		"gl_entry",
+		"voucher_type",
+		"voucher_no",
+		"posting_date",
+		"account",
+		"account_name",
+		"account_control",
+		"account_control_name",
+		"cost_center",
+		"department",
+		"debit",
+		"credit",
+		"net_amount",
+		"remarks",
+	]
+
+	acct_names = _account_name_map(
+		{
+			*(p.account for p in pools),
+			*(getattr(p, "account_control", "") or "" for p in pools),
+			*(line.account for p in pools for line in p.lines),
+		}
+	)
+
+	pool_rows: list[list] = []
+	gl_rows: list[list] = []
+	for idx, pool in enumerate(pools, start=1):
+		pname = _name()
+		pool_ac = getattr(pool, "account_control", "") or ""
+		allocated = alloc_map.get(
+			(pool.account, pool.cost_center or "", pool.department or "", pool.settings_rule or ""),
+			Decimal("0"),
+		)
+		pool_rows.append(
+			[
+				pname,
+				ts,
+				ts,
+				user,
+				user,
+				0,
+				idx,
+				monthly_name,
+				rev,
+				company,
+				period.persian_year,
+				period.persian_month,
+				period.start_date,
+				period.end_date,
+				pool.settings_rule,
+				pool.account,
+				acct_names.get(pool.account, ""),
+				pool_ac or None,
+				acct_names.get(pool_ac, "") if pool_ac else "",
+				pool.cost_center or None,
+				pool.department or None,
+				_f(pool.monthly_debit),
+				_f(pool.monthly_credit),
+				_f(pool.monthly_net_expense),
+				pool.gl_entry_count,
+				_f(allocated),
+				_f(pool.monthly_net_expense - allocated),
+				currency,
+			]
+		)
+		for j, line in enumerate(pool.lines, start=1):
+			gl_rows.append(
+				[
+					_name(),
+					ts,
+					ts,
+					user,
+					user,
+					0,
+					j,
+					monthly_name,
+					pname,
+					rev,
+					company,
+					line.gl_entry,
+					line.voucher_type,
+					line.voucher_no,
+					line.posting_date,
+					line.account,
+					acct_names.get(line.account, ""),
+					pool_ac or None,
+					acct_names.get(pool_ac, "") if pool_ac else "",
+					line.cost_center or None,
+					line.department or None,
+					_f(line.debit),
+					_f(line.credit),
+					_f(line.net_amount),
+					line.remarks,
+				]
+			)
+
+	_bulk(DETAIL_DOCTYPE_MAP["expense_pool"], pool_fields, pool_rows)
+	_bulk(DETAIL_DOCTYPE_MAP["gl_line"], gl_fields, gl_rows)
+	return {"expense_pool": len(pool_rows), "gl_line": len(gl_rows)}
 
 
 def persist_reconciliation_checks(
