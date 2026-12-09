@@ -13,8 +13,8 @@ the official fixes and regression tests confirm equivalent behaviour.
 
 | Issue   | Upstream PR | Extension module                         | Obsolete when |
 |---------|-------------|------------------------------------------|---------------|
-| #70027  | #70192      | ``process_loss_qty``                     | ERPNext release containing PR #70192 / commit ``1f939f40…`` (and component-wise routing through ``_get_operation_cost_and_qty``) |
-| #69519  | #69885      | ``zero_hour_rate``                       | ERPNext release containing PR #69885 / commit ``40ed81fb…`` |
+| #70027  | #70192 (+ #67807 component-wise rewrite) | ``process_loss_qty`` | Capability detection skips both wrappers when Core component-wise already calls ``_get_operation_cost_and_qty`` **and** that helper subtracts Job Card ``process_loss_qty`` (true on ERPNext 16.62.0+) |
+| #69519  | #69885      | ``zero_hour_rate``                       | ERPNext release containing PR #69885 / commit ``40ed81fb…`` (present on 16.62.0; wrapper remains harmless) |
 
 Registration
 ------------
