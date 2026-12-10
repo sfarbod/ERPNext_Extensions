@@ -13,8 +13,8 @@ the official fixes and regression tests confirm equivalent behaviour.
 
 | Issue   | Upstream PR | Extension module                         | Obsolete when |
 |---------|-------------|------------------------------------------|---------------|
-| #70027  | #70192 (+ #67807 component-wise rewrite) | ``process_loss_qty`` | Capability detection skips both wrappers when Core component-wise already calls ``_get_operation_cost_and_qty`` **and** that helper subtracts Job Card ``process_loss_qty`` (true on ERPNext 16.62.0+) |
-| #69519  | #69885      | ``zero_hour_rate``                       | Capability detection skips both wrappers when Core ``WorkOrder.get_job_card_operating_costs`` already contains the ``legacy_rate`` Case (true on ERPNext 16.62.0+) |
+| #70027  | #70192 (+ #67807 component-wise rewrite) | ``process_loss_qty`` | Capability detection skips both wrappers when Core component-wise already calls ``_get_operation_cost_and_qty`` **and** that helper subtracts Job Card ``process_loss_qty`` (true on ERPNext 16.62.0 / 16.63.0; bodies identical) |
+| #69519  | #69885      | ``zero_hour_rate``                       | Capability detection skips both wrappers when Core ``WorkOrder.get_job_card_operating_costs`` already contains the ``legacy_rate`` Case (true on ERPNext 16.62.0 / 16.63.0) |
 
 Registration
 ------------

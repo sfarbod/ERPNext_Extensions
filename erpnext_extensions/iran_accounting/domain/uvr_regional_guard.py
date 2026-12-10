@@ -58,6 +58,9 @@ from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
 # ERPNext 16.60.0 / Frappe 16.60.x: internal transfer uses get_transit_amount;
 # qty divisor prefers get_valued_stock_qty; regional stub unchanged. Revalidated
 # on live ERPNext 16.60.0 / Frappe 16.60.2.
+# ERPNext 16.61–16.63 / Frappe 16.61–16.65: guarded UVR + regional stub bodies
+# identical to 16.60.0 fingerprints (revalidated on live ERPNext 16.63.0 /
+# Frappe 16.65.0).
 # ---------------------------------------------------------------------------
 
 _SUPPORTED_ERPNEXT_MINOR = frozenset(
@@ -79,6 +82,7 @@ _SUPPORTED_ERPNEXT_MINOR = frozenset(
 		"16.60",
 		"16.61",
 		"16.62",
+		"16.63",
 	}
 )
 _SUPPORTED_FRAPPE_MINOR = frozenset(
@@ -98,6 +102,8 @@ _SUPPORTED_FRAPPE_MINOR = frozenset(
 		"16.61",
 		"16.62",
 		"16.63",
+		"16.64",
+		"16.65",
 	}
 )
 

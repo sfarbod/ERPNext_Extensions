@@ -23,13 +23,13 @@ from erpnext_extensions.stock_extensions.job_card_component_return.eligibility i
 # Measured on ERPNext 16.37.0 (identical method body on 16.36.x, 16.51.1,
 # 16.52.x–16.55.0, and 16.60.0 — revalidated on live 16.60.0).
 #
-# ERPNext 16.62.0 digest ``bd7ba317…`` is intentionally NOT allow-listed.
-# Core 16.62 changed semantics: it early-returns when ``self.job_card`` points
+# ERPNext 16.62.0 / 16.63.0 digest ``bd7ba317…`` is intentionally NOT allow-listed.
+# Core 16.62+ changed semantics: it early-returns when ``self.job_card`` points
 # at a *draft* Job Card, and the throw message now mentions draft Job Cards.
 # That is broader than this patch's evidence-based bypass. Enabling the wrap
-# on 16.62 would re-impose EE eligibility checks on attempted JC returns and
-# could block Core-legal draft-JC returns that lack EE evidence. Fail closed
-# until the wrap is redesigned for 16.62 Core semantics (never version-only).
+# on 16.62/16.63 would re-impose EE eligibility checks on attempted JC returns
+# and could block Core-legal draft-JC returns that lack EE evidence. Fail closed
+# until the wrap is redesigned for post-16.60 Core semantics (never version-only).
 _SUPPORTED_ERPNEXT_MINOR = frozenset(
 	{"16.36", "16.37", "16.51", "16.52", "16.53", "16.54", "16.55", "16.60"}
 )
@@ -38,7 +38,7 @@ _SUPPORTED_METHOD_SHA256 = frozenset(
 		"9c50bb7b9d1972827bf8e168c5c7c8ee79aa5ff7bf27b80f9624a370604de911",
 	}
 )
-# Live 16.62.0 digest (unsupported): bd7ba317ef0fcee0bcbeee28cd0813b59b667a3b0dd7a464ff111948b09e9a33
+# Live 16.62.0 / 16.63.0 digest (unsupported): bd7ba317ef0fcee0bcbeee28cd0813b59b667a3b0dd7a464ff111948b09e9a33
 
 _ATTR_FLAG = "_ee_jc_component_return_patched"
 _ATTR_ORIGINAL = "_ee_jc_component_return_original"
