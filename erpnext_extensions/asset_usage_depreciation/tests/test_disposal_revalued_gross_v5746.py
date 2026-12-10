@@ -132,9 +132,23 @@ class TestAsset2061ScrapIntegrationAdjustedGross(unittest.TestCase):
 		if not self.has_asset:
 			self.skipTest(f"Asset {ASSET_2061} not on site")
 
-		from erpnext.assets.doctype.asset.depreciation import get_last_depreciation_date
+		from erpnext.assets.doctype.asset.depreciation import (
+			get_last_depreciation_date,
+			make_depreciation_entry,
+		)
+		from erpnext.assets.doctype.asset_depreciation_schedule.asset_depreciation_schedule import (
+			get_asset_depr_schedule_doc,
+		)
 		from erpnext_extensions.asset_usage_depreciation import integration_hooks
+		from erpnext_extensions.asset_usage_depreciation.services.depr_posting_guard import (
+			install_depreciation_idempotency_patch,
+		)
 		from frappe.utils import getdate, today
+
+		# Match production: bootstrap installs the idempotency guard. Catch-up
+		# depreciation during scrap is expected once the guard matches Core's
+		# ≥16.54 signature (v5.8.17); post due rows first so restore VAD is stable.
+		install_depreciation_idempotency_patch()
 
 		asset = frappe.get_doc("Asset", ASSET_2061)
 		if asset.status == "Scrapped":
@@ -149,6 +163,16 @@ class TestAsset2061ScrapIntegrationAdjustedGross(unittest.TestCase):
 		last_depr = get_last_depreciation_date(ASSET_2061)
 		if last_depr and scrap_date < getdate(last_depr):
 			self.skipTest("today before last depreciation")
+
+		ads = get_asset_depr_schedule_doc(ASSET_2061, "Active", None)
+		if ads:
+			try:
+				make_depreciation_entry(ads.name, date=scrap_date)
+				frappe.db.commit()
+			except Exception:
+				# Configuration blockers on this asset must not hide scrap assertions
+				frappe.db.rollback()
+			asset.reload()
 
 		vad_before = flt(asset.value_after_depreciation)
 		try:
@@ -182,7 +206,8 @@ class TestAsset2061ScrapIntegrationAdjustedGross(unittest.TestCase):
 			total_c = sum(flt(r.credit) for r in rows)
 			self.assertAlmostEqual(total_d, total_c, places=2)
 
-			# Restore
+			# Restore — scrap-day depr is cancelled/reversed; catch-up already posted
+			# above remains. VAD must return to the post-catch-up baseline.
 			integration_hooks.restore_asset(ASSET_2061)
 			frappe.db.commit()
 			asset.reload()
