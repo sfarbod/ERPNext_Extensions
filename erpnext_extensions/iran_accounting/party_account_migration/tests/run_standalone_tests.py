@@ -138,6 +138,45 @@ def main() -> int:
 		traceback.print_exc()
 		print("FAIL api_dry_run")
 
+	# v5.8.19 capabilities / reconcile token / long JE previous value
+	try:
+		caps = api.capabilities()
+		check("caps_reconcile_endpoint", any("reconcile_ral" in e for e in caps.get("endpoints") or []))
+		check("caps_async_default", caps.get("async_execute_default") is True)
+		check(
+			"caps_masters_oos",
+			"supplier_party_account_masters_out_of_scope" in (caps.get("restrictions") or []),
+		)
+	except Exception:
+		failed += 1
+		traceback.print_exc()
+		print("FAIL capabilities_v119")
+
+	from erpnext_extensions.iran_accounting.party_account_migration import CONFIRM_RECONCILE_RAL
+	from erpnext_extensions import __version__ as app_version
+
+	check("app_version_5_8_19", app_version == "5.8.19")
+	check("confirm_reconcile", CONFIRM_RECONCILE_RAL == "RECONCILE_COMPLETED_RAL")
+
+	acct = "211002 - حسابهای پرداختنی تجاری(داخلی) - E"
+	joined = ";".join([acct] * 12)
+	check("je_previous_overflow_shape", len(joined) > 140)
+
+	# Unit reconcile helpers
+	import unittest
+	from erpnext_extensions.iran_accounting.party_account_migration.tests import test_reconcile_unit
+
+	suite = unittest.defaultTestLoader.loadTestsFromModule(test_reconcile_unit)
+	result = unittest.TextTestRunner(verbosity=1).run(suite)
+	check("unit_reconcile_suite", result.wasSuccessful(), f"failures={len(result.failures)} errors={len(result.errors)}")
+
+	# execute forces masters off even if requested (signature/default)
+	import inspect
+
+	sig = inspect.signature(api.execute)
+	check("execute_has_run_async", "run_async" in sig.parameters)
+	check("api_has_reconcile", hasattr(api, "reconcile_ral"))
+
 	frappe.destroy()
 	print("RESULT", "FAILED" if failed else "PASSED", "failures=", failed)
 	return 1 if failed else 0

@@ -27,6 +27,7 @@
   "section_meta",
   "je_line_names",
   "error_message",
+  "reconciliation_note",
   "remarks",
   "processed_at"
  ],
@@ -125,13 +126,15 @@
    "fieldtype": "Column Break"
   },
   {
+   "description": "May contain semicolon-joined JE line accounts; Text avoids Data(140) overflow.",
    "fieldname": "previous_source_value",
-   "fieldtype": "Data",
+   "fieldtype": "Text",
    "label": "Previous Source Value"
   },
   {
+   "description": "May contain long account names; Text avoids Data(140) overflow.",
    "fieldname": "updated_source_value",
-   "fieldtype": "Data",
+   "fieldtype": "Text",
    "label": "Updated Source Value"
   },
   {
@@ -151,9 +154,16 @@
    "label": "JE Line Names"
   },
   {
+   "description": "Preserved historical errors (including pre-reconciliation audit failures).",
    "fieldname": "error_message",
-   "fieldtype": "Small Text",
+   "fieldtype": "Text",
    "label": "Error Message"
+  },
+  {
+   "description": "Audit reconciliation metadata; does not imply a new RAL execution.",
+   "fieldname": "reconciliation_note",
+   "fieldtype": "Text",
+   "label": "Reconciliation Note"
   },
   {
    "fieldname": "remarks",
@@ -168,7 +178,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-14 11:00:00.000000",
+ "modified": "2026-12-14 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "erpnext_extensions",
  "name": "Party Account Migration Log",
