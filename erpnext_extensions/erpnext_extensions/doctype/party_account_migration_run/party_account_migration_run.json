@@ -25,6 +25,7 @@
   "completed_vouchers",
   "failed_vouchers",
   "last_ral",
+  "background_job_id",
   "section_time",
   "started_by",
   "started_at",
@@ -168,6 +169,12 @@
    "read_only": 1
   },
   {
+   "fieldname": "background_job_id",
+   "fieldtype": "Data",
+   "label": "Background Job Id",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_time",
    "fieldtype": "Section Break",
    "label": "Timing"
@@ -235,7 +242,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-14 11:00:00.000000",
+ "modified": "2026-12-14 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "erpnext_extensions",
  "name": "Party Account Migration Run",

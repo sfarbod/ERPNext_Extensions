@@ -174,10 +174,14 @@ def execute(
 	update_party_masters: bool | int = 0,
 	max_batches: int | None = None,
 	voucher_limit: int | None = None,
+	run_async: bool | int = 1,
 ) -> dict[str, Any]:
 	"""Execute document account corrections + RAL.
 
 	Supplier Party Account master updates are **out of scope** and always disabled.
+
+	``run_async=1`` (default) enqueues a long RQ job and returns immediately so
+	Nginx / proxy timeouts cannot orphan an in-flight HTTP worker.
 	"""
 	user = require_privileged_user()
 	ensure_doctypes()
@@ -201,27 +205,62 @@ def execute(
 	existing = frappe.db.get_value(
 		RUN_DOCTYPE,
 		{"idempotency_key": idempotency_key},
-		["name", "status", "plan_hash"],
+		["name", "status", "plan_hash", "mapping_hash"],
 		as_dict=True,
 	) if frappe.db.exists("DocType", RUN_DOCTYPE) else None
 
 	if existing and existing.status in (STATUS_COMPLETED, STATUS_ROLLED_BACK):
 		return status(migration_id=existing.name)
 
+	# If migration_id provided, it must match the idempotency key's run when both exist
+	if existing and migration_id and existing.name != migration_id:
+		frappe.throw(
+			f"idempotency_key belongs to {existing.name}, not {migration_id}",
+			frappe.ValidationError,
+		)
+
+	# Concurrent execution protection (active lock held by this or another worker)
+	if existing:
+		held = frappe.cache().get_value(_lock_key(idempotency_key))
+		if held and existing.status in (STATUS_QUEUED, STATUS_RUNNING):
+			# Allow orphaned Running with expired lock (held is falsy). If lock present, refuse.
+			frappe.throw(
+				f"Migration {existing.name} is already {existing.status} (lock={held}). "
+				"Poll status() or wait for the background job.",
+				frappe.ValidationError,
+			)
+
+	stored_plan = None
 	plan = None
 	if plan_hash:
 		plan = frappe.cache().get_value(f"pam::plan::{plan_hash}")
 	if not plan and migration_id and frappe.db.exists(RUN_DOCTYPE, migration_id):
 		run_doc = frappe.get_doc(RUN_DOCTYPE, migration_id)
+		if plan_hash and run_doc.plan_hash and plan_hash != run_doc.plan_hash:
+			frappe.throw("plan_hash does not match migration run", frappe.ValidationError)
 		plan_hash = plan_hash or run_doc.plan_hash
-		plan = json.loads(run_doc.plan_json or "{}")
+		stored_plan = json.loads(run_doc.plan_json or "{}")
+		plan = stored_plan
 		if plan and "rows" in plan:
-			# rebuild minimal structure
 			plan = {
 				**plan,
 				"unique_vouchers_to_repost": len(plan.get("unique_vouchers") or []),
 				"estimated_ral_batches": len(plan.get("ral_batches") or []),
 			}
+	if not plan and existing:
+		run_doc = frappe.get_doc(RUN_DOCTYPE, existing.name)
+		if plan_hash and run_doc.plan_hash and plan_hash != run_doc.plan_hash:
+			frappe.throw("plan_hash does not match migration run", frappe.ValidationError)
+		plan_hash = plan_hash or run_doc.plan_hash
+		stored_plan = json.loads(run_doc.plan_json or "{}")
+		plan = stored_plan
+		if plan and "rows" in plan:
+			plan = {
+				**plan,
+				"unique_vouchers_to_repost": len(plan.get("unique_vouchers") or []),
+				"estimated_ral_batches": len(plan.get("ral_batches") or []),
+			}
+
 	if not plan:
 		# rebuild dry-run
 		rows, source, digest = load_mapping_rows(excel_path=excel_path, mapping_json=mapping_json)
@@ -236,7 +275,7 @@ def execute(
 		source_label, mapping_hash = source, digest
 	else:
 		source_label = excel_path or "cached_plan"
-		mapping_hash = plan_hash
+		mapping_hash = (existing.mapping_hash if existing else None) or plan_hash
 
 	# Revalidate live
 	rows_for_reload = plan.get("rows")
@@ -255,9 +294,16 @@ def execute(
 		rows, source_label, mapping_hash = load_mapping_rows(excel_path=excel_path, mapping_json=mapping_json)
 		live = build_dry_run_plan(rows, company=company)
 
+	# Resume must keep original unique voucher order from the stored plan so
+	# reconciled batches remain skippable in the same sequence.
+	if stored_plan and stored_plan.get("unique_vouchers"):
+		live["unique_vouchers"] = stored_plan["unique_vouchers"]
+		live["unique_vouchers_to_repost"] = len(stored_plan["unique_vouchers"])
+		if stored_plan.get("ral_batches"):
+			live["ral_batches"] = stored_plan["ral_batches"]
+
 	invalid = live["invalid_rows"]
 	if invalid:
-		# allow execute only for valid subset — but refuse if any hard invalid unless voucher_limit pilot
 		hard = [
 			r
 			for r in live["rows"]
@@ -270,15 +316,19 @@ def execute(
 				"CANCELLED_DOCUMENT",
 			)
 		]
-		if hard and not voucher_limit:
+		# Cancelled mapping rows are excluded from unique_vouchers; do not block resume.
+		hard_blocking = [r for r in hard if r["validation_status"] != "CANCELLED_DOCUMENT"]
+		if hard_blocking and not voucher_limit:
 			frappe.throw(
-				f"Dry-run has {len(hard)} hard-invalid rows; refuse execute. Re-run dry_run.",
+				f"Dry-run has {len(hard_blocking)} hard-invalid rows; refuse execute. Re-run dry_run.",
 				frappe.ValidationError,
 			)
 
 	if existing:
 		run_name = existing.name
 		run = frappe.get_doc(RUN_DOCTYPE, run_name)
+		if not frappe.db.exists(LOG_DOCTYPE, {"migration_run": run_name}):
+			_seed_logs(run_name, live["rows"])
 	else:
 		run = frappe.get_doc(
 			{
@@ -316,21 +366,73 @@ def execute(
 		run_name = run.name
 		_seed_logs(run_name, live["rows"])
 
+	# Persist live plan snapshot used for this execution (for worker)
+	frappe.cache().set_value(
+		f"pam::live::{run_name}",
+		{
+			"company": company,
+			"live": live,
+			"update_party_masters": 0,
+			"max_batches": int(max_batches) if max_batches not in (None, "") else None,
+			"voucher_limit": int(voucher_limit) if voucher_limit not in (None, "") else None,
+			"idempotency_key": idempotency_key,
+		},
+		expires_in_sec=86400,
+	)
+
 	_acquire_lock(idempotency_key, run_name)
-	frappe.db.set_value(RUN_DOCTYPE, run_name, {"status": STATUS_RUNNING, "started_at": now_datetime()})
+	frappe.db.set_value(
+		RUN_DOCTYPE,
+		run_name,
+		{
+			"status": STATUS_QUEUED if int(run_async or 0) else STATUS_RUNNING,
+			"started_by": user,
+			"started_at": now_datetime(),
+			"last_activity": now_datetime(),
+		},
+	)
 	frappe.db.commit()
+
+	if int(run_async or 0):
+		try:
+			job = frappe.enqueue(
+				"erpnext_extensions.iran_accounting.party_account_migration.service.run_execute_job",
+				queue="long",
+				timeout=14400,
+				job_name=f"pam-execute-{run_name}",
+				migration_id=run_name,
+				idempotency_key=idempotency_key,
+				enqueue_after_commit=True,
+			)
+		except Exception:
+			_release_lock(idempotency_key)
+			raise
+		job_id = getattr(job, "id", None) or getattr(job, "job_id", None) or str(job)
+		frappe.db.set_value(RUN_DOCTYPE, run_name, {"background_job_id": job_id})
+		frappe.db.commit()
+		# Keep lock held (same migration_id); worker refreshes TTL and releases in finally.
+		return {
+			"api_version": API_VERSION,
+			"migration_id": run_name,
+			"status": STATUS_QUEUED,
+			"async": True,
+			"background_job_id": job_id,
+			"message": "Execution enqueued on long queue; poll status().",
+			"update_party_masters": 0,
+			"party_master_updates_out_of_scope": True,
+		}
 
 	try:
 		result = _execute_batches(
 			run_name=run_name,
 			company=company,
 			live=live,
-			update_party_masters=bool(int(update_party_masters or 0)),
+			update_party_masters=False,
 			max_batches=int(max_batches) if max_batches not in (None, "") else None,
 			voucher_limit=int(voucher_limit) if voucher_limit not in (None, "") else None,
 		)
 	except Exception:
-		frappe.db.set_value(RUN_DOCTYPE, run_name, {"status": STATUS_FAILED, "last_error": frappe.get_traceback()[:1000]})
+		frappe.db.set_value(RUN_DOCTYPE, run_name, {"status": STATUS_FAILED, "last_error": frappe.get_traceback()[:4000]})
 		frappe.db.commit()
 		_release_lock(idempotency_key)
 		raise
@@ -338,6 +440,59 @@ def execute(
 		_release_lock(idempotency_key)
 
 	return result
+
+
+def run_execute_job(migration_id: str, idempotency_key: str) -> dict[str, Any]:
+	"""RQ worker entrypoint for async PAM execute."""
+	frappe.set_user("Administrator")
+	payload = frappe.cache().get_value(f"pam::live::{migration_id}")
+	if not payload:
+		# Rebuild from stored plan
+		run = frappe.get_doc(RUN_DOCTYPE, migration_id)
+		from decimal import Decimal
+
+		plan = json.loads(run.plan_json or "{}")
+		norm = []
+		for r in plan.get("rows") or []:
+			nr = dict(r)
+			nr["debit"] = Decimal(str(r.get("debit") or 0))
+			nr["credit"] = Decimal(str(r.get("credit") or 0))
+			norm.append(nr)
+		live = build_dry_run_plan(norm, company=run.company)
+		if plan.get("unique_vouchers"):
+			live["unique_vouchers"] = plan["unique_vouchers"]
+		payload = {
+			"company": run.company,
+			"live": live,
+			"update_party_masters": 0,
+			"max_batches": None,
+			"voucher_limit": None,
+			"idempotency_key": idempotency_key or run.idempotency_key,
+		}
+
+	_acquire_lock(payload["idempotency_key"], migration_id)
+	frappe.db.set_value(RUN_DOCTYPE, migration_id, {"status": STATUS_RUNNING, "last_activity": now_datetime()})
+	frappe.db.commit()
+	try:
+		result = _execute_batches(
+			run_name=migration_id,
+			company=payload["company"],
+			live=payload["live"],
+			update_party_masters=False,
+			max_batches=payload.get("max_batches"),
+			voucher_limit=payload.get("voucher_limit"),
+		)
+		return result
+	except Exception:
+		frappe.db.set_value(
+			RUN_DOCTYPE,
+			migration_id,
+			{"status": STATUS_FAILED, "last_error": frappe.get_traceback()[:4000]},
+		)
+		frappe.db.commit()
+		raise
+	finally:
+		_release_lock(payload["idempotency_key"])
 
 
 def _seed_logs(run_name: str, rows: list[dict]) -> None:
@@ -491,15 +646,45 @@ def _execute_batches(
 		)
 		party_results = []
 
-	final_status = STATUS_COMPLETED if failed == 0 else (STATUS_PARTIAL if completed else STATUS_FAILED)
+	# Authoritative counters from logs (includes previously Reposted + reconciled).
+	from erpnext_extensions.iran_accounting.party_account_migration.reconcile import (
+		_unique_voucher_status_counts,
+	)
+
+	counts = _unique_voucher_status_counts(run_name)
+	total_target = len(vouchers)
+	completed_total = counts.get("Reposted", 0)
+	failed_total = counts.get("Failed", 0)
+	pending_total = max(total_target - completed_total - failed_total, 0)
+
+	if pending_total == 0 and failed_total == 0:
+		final_status = STATUS_COMPLETED
+	elif completed_total and (failed_total or pending_total):
+		final_status = STATUS_PARTIAL
+	elif failed_total and not completed_total:
+		final_status = STATUS_FAILED
+	else:
+		final_status = STATUS_PARTIAL if completed_total else STATUS_FAILED
+
+	# Merge ral refs
+	existing_refs = json.loads(frappe.db.get_value(RUN_DOCTYPE, run_name, "ral_refs_json") or "[]")
+	merged = list(existing_refs)
+	seen = {x.get("ral_name") for x in merged if isinstance(x, dict)}
+	for ref in ral_refs:
+		if isinstance(ref, dict) and ref.get("ral_name") and ref.get("ral_name") not in seen:
+			merged.append(ref)
+			seen.add(ref.get("ral_name"))
+
 	frappe.db.set_value(
 		RUN_DOCTYPE,
 		run_name,
 		{
 			"status": final_status,
-			"completed_vouchers": completed,
-			"failed_vouchers": failed,
-			"completed_at": now_datetime(),
+			"completed_vouchers": completed_total,
+			"failed_vouchers": failed_total,
+			"completed_at": now_datetime() if final_status == STATUS_COMPLETED else None,
+			"last_activity": now_datetime(),
+			"ral_refs_json": json.dumps(merged, ensure_ascii=False, default=str),
 			"party_master_json": json.dumps(
 				{
 					"out_of_scope": True,
@@ -516,12 +701,16 @@ def _execute_batches(
 		"api_version": API_VERSION,
 		"migration_id": run_name,
 		"status": final_status,
-		"completed_vouchers": completed,
-		"failed_vouchers": failed,
-		"ral_refs": ral_refs,
+		"completed_vouchers": completed_total,
+		"failed_vouchers": failed_total,
+		"session_completed": completed,
+		"session_failed": failed,
+		"pending_vouchers": pending_total,
+		"unique_status_counts": counts,
+		"ral_refs": merged,
 		"party_master_updates": [],
 		"party_master_updates_out_of_scope": True,
-		"batches_processed": len(batches),
+		"batches_processed": len([b for b in batches if b]),
 	}
 
 
@@ -621,17 +810,28 @@ def _log_update(run_name, row, status, previous=None, updated=None, error=None):
 		"new_account_code": row.get("new_account_code"),
 	}
 	name = frappe.db.get_value(LOG_DOCTYPE, filters, "name")
+	# previous_source_value may be semicolon-joined JE accounts (Text field as of 5.8.19)
 	vals = {
 		"item_status": status,
 		"previous_source_value": previous,
 		"updated_source_value": updated,
-		"error_message": (error or "")[:1000],
 		"processed_at": now_datetime(),
 	}
+	if error:
+		vals["error_message"] = str(error)[:8000]
 	if name:
 		frappe.db.set_value(LOG_DOCTYPE, name, vals)
 	else:
-		doc = frappe.get_doc({"doctype": LOG_DOCTYPE, "migration_run": run_name, **filters, **vals, "voucher_type": row.get("doctype"), "ordinal": row.get("excel_row") or 0})
+		doc = frappe.get_doc(
+			{
+				"doctype": LOG_DOCTYPE,
+				"migration_run": run_name,
+				**filters,
+				**vals,
+				"voucher_type": row.get("doctype"),
+				"ordinal": row.get("excel_row") or 0,
+			}
+		)
 		doc.flags.ignore_permissions = True
 		doc.insert(ignore_permissions=True)
 
@@ -644,16 +844,15 @@ def _mark_voucher(run_name, voucher_type, voucher_no, status, ral=None, error=No
 		filters={"migration_run": run_name, "voucher_type": voucher_type, "voucher_no": voucher_no},
 		pluck="name",
 	):
-		frappe.db.set_value(
-			LOG_DOCTYPE,
-			name,
-			{
-				"item_status": status,
-				"ral_reference": ral,
-				"error_message": (error or "")[:1000],
-				"processed_at": now_datetime(),
-			},
-		)
+		vals = {
+			"item_status": status,
+			"ral_reference": ral,
+			"processed_at": now_datetime(),
+		}
+		# Preserve historical error_message unless explicitly recording a new failure.
+		if error:
+			vals["error_message"] = str(error)[:8000]
+		frappe.db.set_value(LOG_DOCTYPE, name, vals)
 
 
 def _update_party_masters(targets: list[dict], run_name: str | None = None) -> list[dict]:
@@ -700,22 +899,31 @@ def status(migration_id: str | None = None, idempotency_key: str | None = None) 
 	if frappe.db.exists("DocType", LOG_DOCTYPE):
 		for row in frappe.get_all(LOG_DOCTYPE, filters={"migration_run": migration_id}, fields=["item_status"]):
 			counts[row.item_status] = counts.get(row.item_status, 0) + 1
+	from erpnext_extensions.iran_accounting.party_account_migration.reconcile import (
+		_unique_voucher_status_counts,
+	)
+
+	unique_counts = _unique_voucher_status_counts(migration_id) if frappe.db.exists("DocType", LOG_DOCTYPE) else {}
 	failed = frappe.get_all(
 		LOG_DOCTYPE,
 		filters={"migration_run": migration_id, "item_status": ITEM_FAILED},
 		fields=["voucher_type", "voucher_no", "party", "error_message"],
 		limit=50,
 	) if frappe.db.exists("DocType", LOG_DOCTYPE) else []
+	pending = max(int(run.unique_vouchers or 0) - int(unique_counts.get("Reposted") or 0) - int(unique_counts.get("Failed") or 0), 0)
 	return {
 		"api_version": API_VERSION,
 		"migration_id": run.name,
 		"status": run.status,
 		"total_rows": run.total_rows,
 		"unique_vouchers": run.unique_vouchers,
-		"completed_vouchers": run.completed_vouchers,
-		"failed_vouchers": run.failed_vouchers,
+		"completed_vouchers": unique_counts.get("Reposted", run.completed_vouchers),
+		"failed_vouchers": unique_counts.get("Failed", run.failed_vouchers),
+		"pending_vouchers": pending,
 		"item_status_counts": counts,
+		"unique_status_counts": unique_counts,
 		"last_ral": run.last_ral,
+		"background_job_id": getattr(run, "background_job_id", None),
 		"ral_refs": json.loads(run.ral_refs_json or "[]"),
 		"last_activity": run.last_activity,
 		"last_error": run.last_error,

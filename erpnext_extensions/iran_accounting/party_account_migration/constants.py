@@ -4,6 +4,7 @@ from __future__ import annotations
 from erpnext_extensions.iran_accounting.party_account_migration import (
 	API_VERSION,
 	CONFIRM_EXECUTE,
+	CONFIRM_RECONCILE_RAL,
 	CONFIRM_ROLLBACK,
 	DEFAULT_COMPANY,
 	DEFAULT_EXCEL_PATH,
@@ -34,6 +35,7 @@ ITEM_INVALID = "Invalid"
 __all__ = [
 	"API_VERSION",
 	"CONFIRM_EXECUTE",
+	"CONFIRM_RECONCILE_RAL",
 	"CONFIRM_ROLLBACK",
 	"DEFAULT_COMPANY",
 	"DEFAULT_EXCEL_PATH",
