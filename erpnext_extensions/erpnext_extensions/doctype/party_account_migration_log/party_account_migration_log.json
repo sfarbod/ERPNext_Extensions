@@ -1,0 +1,203 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "hash",
+ "creation": "2026-12-14 11:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "migration_run",
+  "ordinal",
+  "excel_row",
+  "column_break_1",
+  "voucher_type",
+  "voucher_no",
+  "party",
+  "item_status",
+  "validation_status",
+  "section_accounts",
+  "old_account_code",
+  "new_account_code",
+  "old_account",
+  "new_account",
+  "column_break_2",
+  "previous_source_value",
+  "updated_source_value",
+  "ral_reference",
+  "section_meta",
+  "je_line_names",
+  "error_message",
+  "remarks",
+  "processed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "migration_run",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Migration Run",
+   "options": "Party Account Migration Run",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "ordinal",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Ordinal"
+  },
+  {
+   "fieldname": "excel_row",
+   "fieldtype": "Int",
+   "label": "Excel Row"
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "voucher_type",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Voucher Type",
+   "search_index": 1
+  },
+  {
+   "fieldname": "voucher_no",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Voucher No",
+   "search_index": 1
+  },
+  {
+   "fieldname": "party",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Party",
+   "search_index": 1
+  },
+  {
+   "default": "Pending",
+   "fieldname": "item_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Item Status",
+   "options": "Pending\nSkipped\nAlready Migrated\nSource Updated\nReposted\nVerified\nFailed\nInvalid",
+   "search_index": 1
+  },
+  {
+   "fieldname": "validation_status",
+   "fieldtype": "Data",
+   "label": "Validation Status"
+  },
+  {
+   "fieldname": "section_accounts",
+   "fieldtype": "Section Break",
+   "label": "Accounts"
+  },
+  {
+   "fieldname": "old_account_code",
+   "fieldtype": "Data",
+   "label": "Old Account Code"
+  },
+  {
+   "fieldname": "new_account_code",
+   "fieldtype": "Data",
+   "label": "New Account Code"
+  },
+  {
+   "fieldname": "old_account",
+   "fieldtype": "Link",
+   "label": "Old Account",
+   "options": "Account"
+  },
+  {
+   "fieldname": "new_account",
+   "fieldtype": "Link",
+   "label": "New Account",
+   "options": "Account"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "previous_source_value",
+   "fieldtype": "Data",
+   "label": "Previous Source Value"
+  },
+  {
+   "fieldname": "updated_source_value",
+   "fieldtype": "Data",
+   "label": "Updated Source Value"
+  },
+  {
+   "fieldname": "ral_reference",
+   "fieldtype": "Link",
+   "label": "RAL Reference",
+   "options": "Repost Accounting Ledger"
+  },
+  {
+   "fieldname": "section_meta",
+   "fieldtype": "Section Break",
+   "label": "Meta"
+  },
+  {
+   "fieldname": "je_line_names",
+   "fieldtype": "Small Text",
+   "label": "JE Line Names"
+  },
+  {
+   "fieldname": "error_message",
+   "fieldtype": "Small Text",
+   "label": "Error Message"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  },
+  {
+   "fieldname": "processed_at",
+   "fieldtype": "Datetime",
+   "label": "Processed At"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-14 11:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "erpnext_extensions",
+ "name": "Party Account Migration Log",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "read": 1,
+   "report": 1,
+   "role": "Accounts Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -1,0 +1,274 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "naming_series:",
+ "creation": "2026-12-14 11:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "company",
+  "status",
+  "column_break_1",
+  "idempotency_key",
+  "mapping_source",
+  "mapping_hash",
+  "plan_hash",
+  "section_counts",
+  "total_rows",
+  "unique_vouchers",
+  "valid_rows",
+  "invalid_rows",
+  "already_migrated_rows",
+  "estimated_ral_batches",
+  "column_break_2",
+  "completed_vouchers",
+  "failed_vouchers",
+  "last_ral",
+  "section_time",
+  "started_by",
+  "started_at",
+  "last_activity",
+  "completed_at",
+  "section_data",
+  "plan_json",
+  "ral_refs_json",
+  "party_master_json",
+  "verify_json",
+  "last_error",
+  "remarks"
+ ],
+ "fields": [
+  {
+   "default": "PAM-.#####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "PAM-.#####",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nDry Run\nQueued\nRunning\nCompleted\nPartially Completed\nFailed\nRolled Back",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "idempotency_key",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Idempotency Key",
+   "length": 140,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "mapping_source",
+   "fieldtype": "Data",
+   "label": "Mapping Source"
+  },
+  {
+   "fieldname": "mapping_hash",
+   "fieldtype": "Data",
+   "label": "Mapping Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_hash",
+   "fieldtype": "Data",
+   "label": "Plan Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_counts",
+   "fieldtype": "Section Break",
+   "label": "Counts"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_rows",
+   "fieldtype": "Int",
+   "label": "Total Rows",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "unique_vouchers",
+   "fieldtype": "Int",
+   "label": "Unique Vouchers",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "valid_rows",
+   "fieldtype": "Int",
+   "label": "Valid Rows",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "invalid_rows",
+   "fieldtype": "Int",
+   "label": "Invalid Rows",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "already_migrated_rows",
+   "fieldtype": "Int",
+   "label": "Already Migrated Rows",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "estimated_ral_batches",
+   "fieldtype": "Int",
+   "label": "Estimated RAL Batches",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "completed_vouchers",
+   "fieldtype": "Int",
+   "label": "Completed Vouchers",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "failed_vouchers",
+   "fieldtype": "Int",
+   "label": "Failed Vouchers",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_ral",
+   "fieldtype": "Link",
+   "label": "Last RAL",
+   "options": "Repost Accounting Ledger",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_time",
+   "fieldtype": "Section Break",
+   "label": "Timing"
+  },
+  {
+   "fieldname": "started_by",
+   "fieldtype": "Link",
+   "label": "Started By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_activity",
+   "fieldtype": "Datetime",
+   "label": "Last Activity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_data",
+   "fieldtype": "Section Break",
+   "label": "Payloads"
+  },
+  {
+   "fieldname": "plan_json",
+   "fieldtype": "Long Text",
+   "label": "Plan JSON"
+  },
+  {
+   "fieldname": "ral_refs_json",
+   "fieldtype": "Long Text",
+   "label": "RAL Refs JSON"
+  },
+  {
+   "fieldname": "party_master_json",
+   "fieldtype": "Long Text",
+   "label": "Party Master JSON"
+  },
+  {
+   "fieldname": "verify_json",
+   "fieldtype": "Long Text",
+   "label": "Verify JSON"
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Long Text",
+   "label": "Last Error"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-14 11:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "erpnext_extensions",
+ "name": "Party Account Migration Run",
+ "naming_rule": "By \"Naming Series\" field",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Accounts Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
