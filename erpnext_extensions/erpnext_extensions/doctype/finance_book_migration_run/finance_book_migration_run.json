@@ -1,0 +1,361 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "naming_series:",
+ "creation": "2026-12-15 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "naming_series",
+  "company",
+  "status",
+  "column_break_1",
+  "idempotency_key",
+  "source_finance_book",
+  "target_finance_book",
+  "plan_hash",
+  "section_filters",
+  "from_date",
+  "to_date",
+  "include_config",
+  "config_only",
+  "section_counts",
+  "total_documents",
+  "total_vouchers",
+  "submitted_vouchers",
+  "config_rows",
+  "estimated_ral_batches",
+  "column_break_2",
+  "processed_documents",
+  "successful_documents",
+  "failed_documents",
+  "skipped_documents",
+  "current_batch",
+  "last_ral",
+  "background_job_id",
+  "section_amounts",
+  "before_active_debit",
+  "before_active_credit",
+  "after_active_debit",
+  "after_active_credit",
+  "section_time",
+  "started_by",
+  "started_at",
+  "last_activity",
+  "completed_at",
+  "section_data",
+  "plan_json",
+  "ral_refs_json",
+  "verify_json",
+  "last_error",
+  "remarks"
+ ],
+ "fields": [
+  {
+   "default": "FBM-.#####",
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "FBM-.#####",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nPlanned\nRunning\nCompleted\nPartial\nFailed\nVerified",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "idempotency_key",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Idempotency Key",
+   "length": 140,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "source_finance_book",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Source Finance Book",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_finance_book",
+   "fieldtype": "Data",
+   "label": "Target Finance Book",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_hash",
+   "fieldtype": "Data",
+   "label": "Plan Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_filters",
+   "fieldtype": "Section Break",
+   "label": "Filters"
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From Date"
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To Date"
+  },
+  {
+   "default": "1",
+   "fieldname": "include_config",
+   "fieldtype": "Check",
+   "label": "Include Config"
+  },
+  {
+   "default": "0",
+   "fieldname": "config_only",
+   "fieldtype": "Check",
+   "label": "Config Only"
+  },
+  {
+   "fieldname": "section_counts",
+   "fieldtype": "Section Break",
+   "label": "Counts"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_documents",
+   "fieldtype": "Int",
+   "label": "Total Documents",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "total_vouchers",
+   "fieldtype": "Int",
+   "label": "Total Vouchers",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "submitted_vouchers",
+   "fieldtype": "Int",
+   "label": "Submitted Vouchers",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "config_rows",
+   "fieldtype": "Int",
+   "label": "Config Rows",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "estimated_ral_batches",
+   "fieldtype": "Int",
+   "label": "Estimated RAL Batches",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "processed_documents",
+   "fieldtype": "Int",
+   "label": "Processed",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "successful_documents",
+   "fieldtype": "Int",
+   "label": "Successful",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "failed_documents",
+   "fieldtype": "Int",
+   "label": "Failed",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "skipped_documents",
+   "fieldtype": "Int",
+   "label": "Skipped",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "current_batch",
+   "fieldtype": "Int",
+   "label": "Current Batch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_ral",
+   "fieldtype": "Data",
+   "label": "Last RAL",
+   "read_only": 1
+  },
+  {
+   "fieldname": "background_job_id",
+   "fieldtype": "Data",
+   "label": "Background Job Id",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_amounts",
+   "fieldtype": "Section Break",
+   "label": "Active GL on Source FB"
+  },
+  {
+   "fieldname": "before_active_debit",
+   "fieldtype": "Currency",
+   "label": "Before Debit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "before_active_credit",
+   "fieldtype": "Currency",
+   "label": "Before Credit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "after_active_debit",
+   "fieldtype": "Currency",
+   "label": "After Debit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "after_active_credit",
+   "fieldtype": "Currency",
+   "label": "After Credit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_time",
+   "fieldtype": "Section Break",
+   "label": "Timing"
+  },
+  {
+   "fieldname": "started_by",
+   "fieldtype": "Link",
+   "label": "Started By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_activity",
+   "fieldtype": "Datetime",
+   "label": "Last Activity",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_data",
+   "fieldtype": "Section Break",
+   "label": "Audit Payload"
+  },
+  {
+   "fieldname": "plan_json",
+   "fieldtype": "Long Text",
+   "label": "Plan JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ral_refs_json",
+   "fieldtype": "Long Text",
+   "label": "RAL Refs JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "verify_json",
+   "fieldtype": "Long Text",
+   "label": "Verify JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Long Text",
+   "label": "Last Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-15 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERPNext Extensions",
+ "name": "Finance Book Migration Run",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 0,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 0,
+   "email": 0,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Accounts Manager",
+   "share": 0,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
