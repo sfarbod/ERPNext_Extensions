@@ -1,2 +1,2 @@
 app_name = "erpnext_extensions"
-__version__ = "5.8.23"
+__version__ = "5.8.24"

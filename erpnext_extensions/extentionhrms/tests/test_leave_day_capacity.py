@@ -1,6 +1,6 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
 # License: MIT
-"""Unit tests for same-day leave capacity helpers (v5.8.23).
+"""Unit tests for same-day leave capacity helpers (v5.8.23 / v5.8.24).
 
 Runs under plain pytest (no Frappe required for pure helpers).
 """
@@ -13,6 +13,7 @@ import threading
 import pytest
 
 from erpnext_extensions.extentionhrms.leave_day_capacity import (
+	as_time,
 	has_full_day_application,
 	sum_hourly_hours,
 	time_intervals_overlap,
@@ -21,8 +22,13 @@ from erpnext_extensions.extentionhrms.leave_day_capacity import (
 )
 
 
-def t(hour, minute=0):
-	return datetime.time(hour, minute)
+def t(hour, minute=0, second=0):
+	return datetime.time(hour, minute, second)
+
+
+def td(hour, minute=0, second=0):
+	"""MariaDB / Frappe Time-column shape (duration since midnight)."""
+	return datetime.timedelta(hours=hour, minutes=minute, seconds=second)
 
 
 def hourly(name, hours, fr, to):
@@ -39,6 +45,31 @@ def full_day(name):
 	return {"name": name, "custom_is_hourly": 0, "custom_leave_hours": 0}
 
 
+class TestAsTimeNormalization:
+	def test_time_passthrough(self):
+		assert as_time(t(9, 30)) == t(9, 30)
+
+	def test_timedelta_from_db(self):
+		assert as_time(td(9, 30)) == t(9, 30)
+		assert as_time(datetime.timedelta(seconds=57840)) == t(16, 4)
+
+	def test_time_vs_timedelta_comparable(self):
+		# Reproduces the 5.8.24 TypeError root cause without raising.
+		assert time_intervals_overlap(t(9), t(11), td(10), td(12))
+		assert not time_intervals_overlap(t(9), t(10), td(10), td(12))
+
+	def test_string_and_none(self):
+		assert as_time("09:30:00") == t(9, 30)
+		assert as_time("9:30") == t(9, 30)
+		assert as_time(None) is None
+		assert as_time("") is None
+		assert as_time("not-a-time") is None
+
+	def test_invalid_bounds_do_not_overlap(self):
+		assert not time_intervals_overlap(t(9), None, t(10), t(11))
+		assert not time_intervals_overlap(t(11), t(9), t(10), t(12))  # inverted
+
+
 class TestTimeOverlap:
 	def test_overlap(self):
 		assert time_intervals_overlap(t(9), t(11), t(10), t(12))
@@ -48,6 +79,14 @@ class TestTimeOverlap:
 
 	def test_disjoint(self):
 		assert not time_intervals_overlap(t(9), t(10), t(11), t(12))
+
+	def test_db_timedelta_non_overlap(self):
+		existing_from = td(8)
+		existing_to = td(10)
+		assert not time_intervals_overlap(t(10), t(12), existing_from, existing_to)
+
+	def test_db_timedelta_overlap(self):
+		assert time_intervals_overlap(t(9, 30), t(10, 30), td(9), td(11))
 
 
 class TestCapacityHelpers:
@@ -96,6 +135,27 @@ class TestCapacityHelpers:
 
 	def test_overlapping_hourly_times_rejected(self):
 		existing = [hourly("H1", 2, t(9), t(11))]
+		with pytest.raises(ValueError, match="hourly_time_overlap"):
+			validate_hourly_capacity(
+				existing=existing,
+				new_hours=1,
+				daily_capacity_hours=8,
+				new_from_time=t(10),
+				new_to_time=t(11),
+			)
+
+	def test_db_timedelta_times_non_overlapping_allowed(self):
+		existing = [hourly("H1", 2, td(8), td(10))]
+		validate_hourly_capacity(
+			existing=existing,
+			new_hours=2,
+			daily_capacity_hours=8,
+			new_from_time=t(10),
+			new_to_time=t(12),
+		)
+
+	def test_db_timedelta_times_overlapping_rejected(self):
+		existing = [hourly("H1", 2, td(9), td(11))]
 		with pytest.raises(ValueError, match="hourly_time_overlap"):
 			validate_hourly_capacity(
 				existing=existing,
