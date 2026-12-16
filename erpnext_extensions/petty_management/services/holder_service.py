@@ -6,7 +6,7 @@ import frappe
 from erpnext.accounts.utils import get_balance_on
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, getdate, today
+from frappe.utils import cint, flt, getdate, today
 
 from erpnext_extensions.petty_management.utils import get_pm_holder_name
 
@@ -26,6 +26,9 @@ class HolderBalances:
 	opening_previously_settled_amount: float
 	opening_remaining_at_cutover: float
 	opening_allocated_amount: float
+	# v5.8.22 — presentation helpers (not separate financial concepts)
+	holders_sharing_account: int = 1
+	account_is_shared: bool = False
 
 
 def get_holder(employee: str | None, company: str | None, *, required: bool = True) -> Document | None:
@@ -144,6 +147,56 @@ def set_holder_balance_fields(holder_doc: Document) -> None:
 	holder_doc.consumed_amount = balances.settled_amount
 
 
+def count_holders_sharing_petty_account(company: str | None, petty_cash_account: str | None) -> int:
+	"""How many PM Holders in the company use this petty cash account."""
+	if not company or not petty_cash_account:
+		return 0
+	return cint(
+		frappe.db.count(
+			"PM Holder",
+			{"company": company, "petty_cash_account": petty_cash_account},
+		)
+	)
+
+
+def get_account_gl_balance(
+	petty_cash_account: str | None, company: str | None, posting_date=None
+) -> float:
+	"""Account-level GL balance (company + account). Not holder-specific."""
+	if not petty_cash_account or not company:
+		return 0.0
+	as_on = getdate(posting_date or today())
+	return flt(get_balance_on(account=petty_cash_account, date=as_on, company=company))
+
+
+def persist_holder_balance_fields(holder: str) -> dict:
+	"""Recalculate and write live balance fields onto PM Holder (read-model refresh)."""
+	doc = frappe.get_doc("PM Holder", holder)
+	set_holder_balance_fields(doc)
+	# Persist without re-running full validate (account/company uniqueness already enforced).
+	doc.db_set(
+		{
+			"account_gl_balance": doc.account_gl_balance,
+			"current_balance": doc.current_balance,
+			"pending_clearance_amount": doc.pending_clearance_amount,
+			"consumed_amount": doc.consumed_amount,
+		},
+		update_modified=False,
+	)
+	balances = get_holder_balances(holder)
+	return {
+		"name": holder,
+		"account_gl_balance": balances.account_gl_balance,
+		"current_balance": balances.available_amount,
+		"pending_clearance_amount": balances.pending_clearance_amount,
+		"consumed_amount": balances.settled_amount,
+		"funded_available_amount": balances.funded_available_amount,
+		"opening_available_amount": balances.opening_available_amount,
+		"holders_sharing_account": balances.holders_sharing_account,
+		"account_is_shared": balances.account_is_shared,
+	}
+
+
 def get_holder_balances(
 	holder: str, posting_date=None, exclude_clearance_name: str | None = None
 ) -> HolderBalances:
@@ -156,8 +209,8 @@ def get_holder_balances(
 	if not row:
 		return HolderBalances(0, 0, 0, 0, 0, 0, 0, 0, None, 0, 0, 0, 0)
 
-	as_on = getdate(posting_date or today())
-	account_gl_balance = flt(get_balance_on(account=row.petty_cash_account, date=as_on, company=row.company))
+	account_gl_balance = get_account_gl_balance(row.petty_cash_account, row.company, posting_date)
+	share_count = count_holders_sharing_petty_account(row.company, row.petty_cash_account) or 1
 	total_paid = get_holder_paid_amount(holder)
 	total_allocated = get_holder_allocated_amount(holder, exclude_clearance_name=exclude_clearance_name)
 	funded_reserved = get_holder_funded_reserved_amount(holder, exclude_clearance_name=exclude_clearance_name)
@@ -183,6 +236,8 @@ def get_holder_balances(
 		opening_previously_settled_amount=opening_stats["opening_previously_settled"],
 		opening_remaining_at_cutover=opening_stats["opening_remaining_at_cutover"],
 		opening_allocated_amount=opening_stats["opening_allocated"],
+		holders_sharing_account=share_count,
+		account_is_shared=share_count > 1,
 	)
 
 

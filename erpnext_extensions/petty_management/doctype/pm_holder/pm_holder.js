@@ -48,7 +48,22 @@ frappe.ui.form.on("PM Holder", {
 	refresh(frm) {
 		if (!frm.is_new()) {
 			frm.add_custom_button(__("Refresh balances"), () => {
-				frm.reload_doc();
+				frappe.call({
+					method:
+						"erpnext_extensions.petty_management.doctype.pm_holder.pm_holder.refresh_pm_holder_balances",
+					args: { name: frm.doc.name },
+					freeze: true,
+					freeze_message: __("Refreshing balances…"),
+					callback(r) {
+						if (r.message) {
+							frm.reload_doc();
+							frappe.show_alert({
+								message: __("Balances refreshed from live calculations."),
+								indicator: "green",
+							});
+						}
+					},
+				});
 			});
 		}
 		frm.trigger("sync_default_employee_bank_account");

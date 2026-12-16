@@ -99,20 +99,21 @@
    "label": "Balances"
   },
   {
-   "description": "Balance of the linked petty cash account from GL (may be shared across holders).",
+   "description": "Account-level GL balance of the linked Petty Cash Account (Company + Account). When multiple holders share the account, this value is identical for each of them and is NOT a holder-specific operational balance. Use Total Available for holder funding.",
    "fieldname": "account_gl_balance",
    "fieldtype": "Currency",
    "label": "Account GL Balance",
    "read_only": 1
   },
   {
-   "description": "Total operational availability: funded PM Requests plus opening advances, minus reservations (not GL).",
+   "description": "Holder-specific operational availability: submitted PE funding on this holder's PM Requests plus opening advances, minus active Clearance reservations. Not GL.",
    "fieldname": "current_balance",
    "fieldtype": "Currency",
    "label": "Total Available",
    "read_only": 1
   },
   {
+   "description": "Holder-specific: sum of Clearance totals awaiting a submitted settlement Journal Entry (excludes Cancelled/Rejected/Draft).",
    "fieldname": "pending_clearance_amount",
    "fieldtype": "Currency",
    "label": "Pending Settlement Amount",
@@ -123,6 +124,7 @@
    "fieldtype": "Column Break"
   },
   {
+   "description": "Holder-specific: sum of Clearance totals with a submitted settlement Journal Entry.",
    "fieldname": "consumed_amount",
    "fieldtype": "Currency",
    "label": "Settled Amount",

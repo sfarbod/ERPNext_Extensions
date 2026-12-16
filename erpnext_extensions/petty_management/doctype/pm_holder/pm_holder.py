@@ -5,7 +5,10 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from erpnext_extensions.petty_management.services.holder_service import validate_holder
+from erpnext_extensions.petty_management.services.holder_service import (
+	persist_holder_balance_fields,
+	validate_holder,
+)
 
 
 @frappe.whitelist()
@@ -14,6 +17,15 @@ def pm_holder_query(doctype, txt, searchfield, start, page_len, filters):
 	from erpnext_extensions.petty_management.services.holder_display import pm_holder_query as _query
 
 	return _query(doctype, txt, searchfield, start, page_len, filters)
+
+
+@frappe.whitelist()
+def refresh_pm_holder_balances(name: str) -> dict:
+	"""Recalculate and persist live balance fields (Account GL / Available / Pending / Settled)."""
+	frappe.has_permission("PM Holder", "write", throw=True)
+	if not name or not frappe.db.exists("PM Holder", name):
+		frappe.throw(_("PM Holder {0} not found").format(name))
+	return persist_holder_balance_fields(name)
 
 
 class PMHolder(Document):
