@@ -118,16 +118,24 @@ separate Leave Type; the deduction hits the same entitlement balance.
 - Attendance is left alone in hourly mode: an existing Present attendance
   does not block the application, and submit does not convert the day to
   "On Leave" (protects checkin working-hours / overtime pipelines).
-- Guard rails: single-day only, `to_time > from_time`, hours must stay below
-  the daily working hours, LWP leave types rejected (payroll LOP only
-  understands 0.5/1 day).
+- Guard rails: hourly is single-day only, `to_time > from_time`, a single
+  hourly application must stay below daily working hours, LWP leave types
+  rejected (payroll LOP only understands 0.5/1 day). Half-day leave is not
+  supported.
+- Same-day policy (v5.8.23): multiple **hourly** applications on one calendar
+  day are allowed when (a) time ranges do not overlap and (b) combined
+  `custom_leave_hours` never exceeds `Employee.custom_daily_working_hours`
+  (default 8.75). Full-day and hourly leaves are mutually exclusive per date;
+  two full-day applications on the same date are rejected. Cancelled and
+  Rejected applications never consume capacity. Multi-day full-day apps are
+  validated per calendar date. Capacity check locks the Employee row
+  (`FOR UPDATE`) during overlap validation. Helpers live in
+  `leave_day_capacity.py`; controller override is
+  `validate_leave_overlap` in `leave_application_override.py`.
 - Pure math lives in `hourly_leave_calc.py` (pytest:
-  `tests/test_hourly_leave_calc.py`); custom fields are created idempotently
-  on `after_migrate` (`custom_fields.HOURLY_LEAVE_CUSTOM_FIELDS`).
-
-Known v1 limitation: one leave application per calendar day (the stock
-overlap validation is kept), so a second hourly leave on the same day is
-rejected.
+  `tests/test_hourly_leave_calc.py` and `tests/test_leave_day_capacity.py`);
+  custom fields are created idempotently on `after_migrate`
+  (`custom_fields.HOURLY_LEAVE_CUSTOM_FIELDS`).
 
 ---
 
