@@ -31,20 +31,20 @@ Behavior changes in hourly mode (each method falls through to the parent when
 * ``update_attendance`` / ``cancel_attendance`` — skipped: the checkin-based
   attendance (working hours → overtime pipeline) owns the day; hourly leave
   must not convert it to "On Leave".
-
-Known limitations (v1): the parent's overlap validation still allows only one
-leave application per calendar day, so a second hourly leave on the same day
-is rejected. Hourly leave on Leave-Without-Pay types is blocked — payroll
-Loss of Pay only understands half and full days.
+* ``validate_leave_overlap`` (v5.8.23) — replaces HRMS same-day exclusivity
+  with hourly capacity + mutual exclusion vs full-day leave. Cancelled and
+  Rejected applications never participate.
 """
 
 from __future__ import annotations
 
 import frappe
+from erpnext.buying.doctype.supplier_scorecard.supplier_scorecard import daterange
 from frappe import _
-from frappe.utils import cint, flt, get_time
+from frappe.utils import cint, flt, formatdate, get_link_to_form, get_time, getdate
 from hrms.hr.doctype.leave_application.leave_application import (
 	LeaveApplication,
+	OverlapError,
 	get_leave_balance_on,
 	get_number_of_leave_days,
 	is_lwp,
@@ -54,6 +54,10 @@ from erpnext_extensions.extentionhrms.hourly_leave_calc import (
 	DEFAULT_DAILY_WORKING_HOURS,
 	compute_leave_hours,
 	convert_hours_to_days,
+)
+from erpnext_extensions.extentionhrms.leave_day_capacity import (
+	validate_full_day_against_existing,
+	validate_hourly_capacity,
 )
 
 DAILY_WORKING_HOURS_FIELD = "custom_daily_working_hours"
@@ -72,6 +76,12 @@ class LeaveApplicationWithHourlyLeave(LeaveApplication):
 	def validate(self):
 		if self.is_hourly():
 			self.normalize_hourly_leave()
+		elif cint(self.half_day):
+			# This product policy supports only hourly and full-day leave.
+			frappe.throw(
+				_("Half-day leave is not supported. Use hourly leave or a full-day leave."),
+				title=_("Half-Day Leave Not Supported"),
+			)
 		super().validate()
 
 	def normalize_hourly_leave(self) -> None:
@@ -118,6 +128,110 @@ class LeaveApplicationWithHourlyLeave(LeaveApplication):
 				frappe.db.get_value("Employee", self.employee, DAILY_WORKING_HOURS_FIELD)
 			)
 		return hours or DEFAULT_DAILY_WORKING_HOURS
+
+	# ------------------------------------------------------------------ #
+	# same-day / multi-day capacity (v5.8.23)                             #
+	# ------------------------------------------------------------------ #
+
+	def validate_leave_overlap(self):
+		"""Allow multiple hourly leaves within daily capacity; exclude cancelled/rejected.
+
+		Full-day and hourly leaves are mutually exclusive per calendar date.
+		Each date in a multi-day full-day application is validated independently.
+		"""
+		if not self.name:
+			self.name = "New Leave Application"
+
+		if not self.employee or not self.from_date or not self.to_date:
+			return
+
+		# Serialize concurrent leave applications for the same employee.
+		frappe.db.get_value("Employee", self.employee, "name", for_update=True)
+
+		for day in daterange(getdate(self.from_date), getdate(self.to_date)):
+			self._validate_leave_capacity_for_date(day.date() if hasattr(day, "date") else getdate(day))
+
+	def _validate_leave_capacity_for_date(self, day):
+		day = getdate(day)
+		existing = self._get_active_leave_applications_on_date(day)
+
+		if self.is_hourly():
+			try:
+				validate_hourly_capacity(
+					existing=existing,
+					new_hours=flt(self.custom_leave_hours),
+					daily_capacity_hours=self.get_daily_working_hours(),
+					new_from_time=get_time(self.custom_from_time) if self.custom_from_time else None,
+					new_to_time=get_time(self.custom_to_time) if self.custom_to_time else None,
+				)
+			except ValueError as exc:
+				self._raise_capacity_error(str(exc), day, existing)
+			return
+
+		try:
+			validate_full_day_against_existing(existing)
+		except ValueError as exc:
+			self._raise_capacity_error(str(exc), day, existing)
+
+	def _get_active_leave_applications_on_date(self, day) -> list[dict]:
+		"""Open/Approved applications covering ``day``; never Cancelled/Rejected."""
+		day = getdate(day)
+		LeaveApplication = frappe.qb.DocType("Leave Application")
+		rows = (
+			frappe.qb.from_(LeaveApplication)
+			.select(
+				LeaveApplication.name,
+				LeaveApplication.leave_type,
+				LeaveApplication.from_date,
+				LeaveApplication.to_date,
+				LeaveApplication.total_leave_days,
+				LeaveApplication.half_day,
+				LeaveApplication.status,
+				LeaveApplication.docstatus,
+				LeaveApplication.custom_is_hourly,
+				LeaveApplication.custom_from_time,
+				LeaveApplication.custom_to_time,
+				LeaveApplication.custom_leave_hours,
+			)
+			.where(
+				(LeaveApplication.employee == self.employee)
+				& (LeaveApplication.docstatus < 2)
+				& (LeaveApplication.status.isin(["Open", "Approved"]))
+				& (LeaveApplication.from_date <= day)
+				& (LeaveApplication.to_date >= day)
+				& (LeaveApplication.name != self.name)
+			)
+		).run(as_dict=True)
+		return rows or []
+
+	def _raise_capacity_error(self, raw: str, day, existing: list[dict]) -> None:
+		code = raw.split(":", 1)[0].strip()
+		other = existing[0] if existing else None
+		other_link = (
+			get_link_to_form("Leave Application", other["name"]) if other and other.get("name") else ""
+		)
+
+		if code == "full_day_blocks_hourly":
+			msg = _(
+				"Cannot create hourly leave on {0}: employee {1} already has a full-day Leave Application {2}."
+			).format(formatdate(day), self.employee, other_link)
+		elif code == "full_day_conflict":
+			msg = _(
+				"Cannot create full-day leave on {0}: employee {1} already has an active Leave Application {2}."
+			).format(formatdate(day), self.employee, other_link)
+		elif code == "hourly_time_overlap":
+			msg = _(
+				"Hourly leave time range on {0} overlaps an existing hourly Leave Application {1}."
+			).format(formatdate(day), other_link)
+		elif code == "hourly_capacity_exceeded":
+			detail = raw.split(":", 1)[1].strip() if ":" in raw else raw
+			msg = _(
+				"Hourly leave on {0} exceeds daily working hours for employee {1} ({2})."
+			).format(formatdate(day), self.employee, detail)
+		else:
+			msg = raw
+
+		frappe.throw(msg, OverlapError, title=_("Leave Capacity Exceeded"))
 
 	# ------------------------------------------------------------------ #
 	# balance                                                             #
