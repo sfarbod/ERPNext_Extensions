@@ -1,0 +1,68 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "hash",
+ "creation": "2026-12-15 21:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "cleanup_run",
+  "ordinal",
+  "column_break_1",
+  "parent_aup",
+  "replan_log_name",
+  "asset",
+  "item_status",
+  "section_fb",
+  "previous_finance_book",
+  "updated_finance_book",
+  "column_break_2",
+  "old_amount",
+  "new_amount",
+  "error_message",
+  "processed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "cleanup_run",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Cleanup Run",
+   "options": "AUP Finance Book Cleanup Run",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {"fieldname": "ordinal", "fieldtype": "Int", "label": "Ordinal"},
+  {"fieldname": "column_break_1", "fieldtype": "Column Break"},
+  {"fieldname": "parent_aup", "fieldtype": "Data", "in_list_view": 1, "label": "Parent AUP"},
+  {"fieldname": "replan_log_name", "fieldtype": "Data", "in_list_view": 1, "label": "Replan Log Name"},
+  {"fieldname": "asset", "fieldtype": "Data", "label": "Asset"},
+  {
+   "default": "Pending",
+   "fieldname": "item_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Item Status",
+   "options": "Pending\nSuccess\nFailed\nSkipped"
+  },
+  {"fieldname": "section_fb", "fieldtype": "Section Break", "label": "Finance Book"},
+  {"fieldname": "previous_finance_book", "fieldtype": "Data", "label": "Previous Finance Book"},
+  {"fieldname": "updated_finance_book", "fieldtype": "Data", "label": "Updated Finance Book"},
+  {"fieldname": "column_break_2", "fieldtype": "Column Break"},
+  {"fieldname": "old_amount", "fieldtype": "Currency", "label": "Old Amount"},
+  {"fieldname": "new_amount", "fieldtype": "Currency", "label": "New Amount"},
+  {"fieldname": "error_message", "fieldtype": "Small Text", "label": "Error Message"},
+  {"fieldname": "processed_at", "fieldtype": "Datetime", "label": "Processed At"}
+ ],
+ "modified": "2026-12-15 21:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERPNext Extensions",
+ "name": "AUP Finance Book Cleanup Log",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "read": 1, "role": "System Manager", "write": 1},
+  {"create": 1, "delete": 0, "read": 1, "role": "Accounts Manager", "write": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC"
+}
