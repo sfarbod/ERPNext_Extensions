@@ -66,26 +66,24 @@ class TestPmBalanceReportHolderIsolationV5822(unittest.TestCase):
 		frappe.db.set_value("PM Holder", hb, "petty_cash_account", tpm.PETTY_ACCOUNT, update_modified=False)
 		return emp_a, emp_b, ha, hb
 
-	def test_shared_account_gl_identical_but_flagged(self):
+	def test_shared_account_still_flags_holders_on_account(self):
+		"""v5.8.25: GL is party-based; Holders on Account remains informational."""
 		emp_a, emp_b, ha, hb = self._two_holders_shared_account()
 		ba = holder_service.get_holder_balances(ha)
 		bb = holder_service.get_holder_balances(hb)
-		self.assertAlmostEqual(ba.account_gl_balance, bb.account_gl_balance, places=2)
 		self.assertGreaterEqual(ba.holders_sharing_account, 2)
 		self.assertTrue(ba.account_is_shared)
-		self.assertTrue(bb.account_is_shared)
+		# New employees typically have zero Employee Party GL independently.
+		self.assertAlmostEqual(ba.account_gl_balance, bb.account_gl_balance, places=2)
 
 		_cols, data = report_service.get_pm_balance_report_data({"company": tpm.COMPANY})
 		rows = {r["name"]: r for r in data if r.get("name") in (ha, hb)}
 		self.assertIn(ha, rows)
 		self.assertIn(hb, rows)
-		self.assertAlmostEqual(
-			flt(rows[ha]["account_gl_balance"]), flt(rows[hb]["account_gl_balance"]), places=2
-		)
-		self.assertEqual(cint_safe(rows[ha]["account_is_shared"]), 1)
 		self.assertGreaterEqual(cint_safe(rows[ha]["holders_sharing_account"]), 2)
 		labels = [c["label"] for c in _cols]
-		self.assertTrue(any("Account-Level" in (lbl or "") for lbl in labels))
+		self.assertIn("Account GL Balance", labels)
+		self.assertFalse(any("Account-Level" in (lbl or "") for lbl in labels))
 
 	def test_funding_a_does_not_change_b_operational(self):
 		emp_a, emp_b, ha, hb = self._two_holders_shared_account()

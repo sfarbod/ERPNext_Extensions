@@ -71,6 +71,7 @@ SCRIPTS=(
   playwright_pm_clearance_active_reservation_v555.mjs
   playwright_pm_clearance_request_eligibility_v5632.mjs
   playwright_pm_balance_report_v5822.mjs
+  playwright_pm_holder_employee_party_gl_v5825.mjs
   playwright_pm_request_multi_approval.mjs
 
   playwright_pm_request_list_permission.mjs

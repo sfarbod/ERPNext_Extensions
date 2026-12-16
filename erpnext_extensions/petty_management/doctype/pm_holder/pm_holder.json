@@ -99,7 +99,7 @@
    "label": "Balances"
   },
   {
-   "description": "Account-level GL balance of the linked Petty Cash Account (Company + Account). When multiple holders share the account, this value is identical for each of them and is NOT a holder-specific operational balance. Use Total Available for holder funding.",
+   "description": "General Ledger balance of the linked petty cash account filtered by this holder's Employee Party.",
    "fieldname": "account_gl_balance",
    "fieldtype": "Currency",
    "label": "Account GL Balance",

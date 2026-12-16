@@ -159,14 +159,128 @@ def count_holders_sharing_petty_account(company: str | None, petty_cash_account:
 	)
 
 
-def get_account_gl_balance(
+def get_account_level_gl_balance(
 	petty_cash_account: str | None, company: str | None, posting_date=None
 ) -> float:
-	"""Account-level GL balance (company + account). Not holder-specific."""
+	"""Full account GL balance (Company + Account only). Used for reconciliation diagnostics."""
 	if not petty_cash_account or not company:
 		return 0.0
 	as_on = getdate(posting_date or today())
-	return flt(get_balance_on(account=petty_cash_account, date=as_on, company=company))
+	return flt(
+		get_balance_on(
+			account=petty_cash_account,
+			date=as_on,
+			company=company,
+			ignore_account_permission=True,
+		)
+	)
+
+
+def get_employee_party_gl_balance(
+	petty_cash_account: str | None,
+	company: str | None,
+	employee: str | None,
+	posting_date=None,
+) -> float:
+	"""GL balance of petty cash account filtered by Employee Party.
+
+	Uses ERPNext ``get_balance_on`` with ``party_type='Employee'`` and ``party=employee``.
+	Does **not** fall back to the shared account total when employee is missing.
+	Does **not** attribute blank-party / other-party GL rows to this employee.
+	"""
+	if not petty_cash_account or not company or not (employee or "").strip():
+		return 0.0
+	as_on = getdate(posting_date or today())
+	return flt(
+		get_balance_on(
+			account=petty_cash_account,
+			date=as_on,
+			company=company,
+			party_type="Employee",
+			party=employee,
+			ignore_account_permission=True,
+		)
+	)
+
+
+def get_account_gl_balance(
+	petty_cash_account: str | None,
+	company: str | None,
+	posting_date=None,
+	*,
+	employee: str | None = None,
+) -> float:
+	"""Holder Account GL Balance: Employee Party filter when ``employee`` is provided.
+
+	v5.8.25: Prefer party-aware balance. Callers that need the shared account total
+	must use ``get_account_level_gl_balance`` explicitly.
+	"""
+	if employee is not None:
+		return get_employee_party_gl_balance(petty_cash_account, company, employee, posting_date)
+	# Legacy signature without employee — account-level (diagnostics / migration only).
+	return get_account_level_gl_balance(petty_cash_account, company, posting_date)
+
+
+def get_account_gl_party_reconciliation(
+	petty_cash_account: str | None, company: str | None, posting_date=None
+) -> dict:
+	"""Reconcile account-level GL vs Employee Party / other / unassigned buckets.
+
+	Read-only diagnostic. Does not allocate unassigned amounts to holders.
+	"""
+	if not petty_cash_account or not company:
+		return {
+			"account_level": 0.0,
+			"employee_party_total": 0.0,
+			"other_party_total": 0.0,
+			"unassigned_total": 0.0,
+			"by_employee": {},
+			"other_parties": [],
+		}
+	as_on = getdate(posting_date or today())
+	account_level = get_account_level_gl_balance(petty_cash_account, company, as_on)
+	rows = frappe.db.sql(
+		"""
+		select
+			ifnull(party_type, '') as party_type,
+			ifnull(party, '') as party,
+			coalesce(sum(debit) - sum(credit), 0) as balance
+		from `tabGL Entry`
+		where account = %s
+			and company = %s
+			and is_cancelled = 0
+			and posting_date <= %s
+		group by ifnull(party_type, ''), ifnull(party, '')
+		""",
+		(petty_cash_account, company, as_on),
+		as_dict=True,
+	)
+	by_employee: dict[str, float] = {}
+	other_parties: list[dict] = []
+	employee_total = 0.0
+	other_total = 0.0
+	unassigned = 0.0
+	for row in rows:
+		bal = flt(row.balance)
+		pt = (row.party_type or "").strip()
+		party = (row.party or "").strip()
+		if not pt or not party:
+			unassigned += bal
+		elif pt == "Employee":
+			by_employee[party] = bal
+			employee_total += bal
+		else:
+			other_parties.append({"party_type": pt, "party": party, "balance": bal})
+			other_total += bal
+	return {
+		"account_level": account_level,
+		"employee_party_total": employee_total,
+		"other_party_total": other_total,
+		"unassigned_total": unassigned,
+		"by_employee": by_employee,
+		"other_parties": other_parties,
+		"difference": flt(account_level) - flt(employee_total) - flt(other_total) - flt(unassigned),
+	}
 
 
 def persist_holder_balance_fields(holder: str) -> dict:
@@ -209,7 +323,10 @@ def get_holder_balances(
 	if not row:
 		return HolderBalances(0, 0, 0, 0, 0, 0, 0, 0, None, 0, 0, 0, 0)
 
-	account_gl_balance = get_account_gl_balance(row.petty_cash_account, row.company, posting_date)
+	# v5.8.25 — Account GL Balance is Employee Party GL on the holder's petty account.
+	account_gl_balance = get_employee_party_gl_balance(
+		row.petty_cash_account, row.company, row.employee, posting_date
+	)
 	share_count = count_holders_sharing_petty_account(row.company, row.petty_cash_account) or 1
 	total_paid = get_holder_paid_amount(holder)
 	total_allocated = get_holder_allocated_amount(holder, exclude_clearance_name=exclude_clearance_name)

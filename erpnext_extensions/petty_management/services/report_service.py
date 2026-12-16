@@ -10,7 +10,6 @@ from erpnext_extensions.petty_management.services.allocation_service import (
 	sum_prior_pm_request_allocations,
 )
 from erpnext_extensions.petty_management.services.holder_service import (
-	get_account_gl_balance,
 	get_holder_balances,
 	get_holder_funded_reserved_amount,
 )
@@ -70,12 +69,6 @@ def get_pm_balance_report_data(filters=None):
 			"width": 120,
 		},
 		{
-			"label": _("Shared Account"),
-			"fieldname": "account_is_shared",
-			"fieldtype": "Check",
-			"width": 100,
-		},
-		{
 			"label": _("Funded Balance"),
 			"fieldname": "funded_available_amount",
 			"fieldtype": "Currency",
@@ -94,10 +87,10 @@ def get_pm_balance_report_data(filters=None):
 			"width": 130,
 		},
 		{
-			"label": _("Account GL Balance (Account-Level)"),
+			"label": _("Account GL Balance"),
 			"fieldname": "account_gl_balance",
 			"fieldtype": "Currency",
-			"width": 180,
+			"width": 150,
 		},
 		{
 			"label": _("Total Funded (Paid)"),
@@ -151,21 +144,20 @@ def get_pm_balance_report_data(filters=None):
 		},
 	]
 
-	# Cache account-level GL once per (company, account) — identical for all holders sharing it.
-	gl_cache: dict[tuple[str, str], float] = {}
+	# Cache Employee Party GL by (company, account, employee) — never reuse across employees.
+	gl_cache: dict[tuple[str, str, str], float] = {}
 	data = []
 	for holder in get_holder_rows(filters):
 		balances = get_holder_balances(holder.name)
-		acc_key = (holder.company or "", holder.petty_cash_account or "")
-		if acc_key not in gl_cache:
-			gl_cache[acc_key] = get_account_gl_balance(holder.petty_cash_account, holder.company)
-		account_gl = gl_cache[acc_key]
+		emp = (holder.employee or "").strip()
+		gl_key = (holder.company or "", holder.petty_cash_account or "", emp)
+		if gl_key not in gl_cache:
+			gl_cache[gl_key] = balances.account_gl_balance
 		data.append(
 			{
 				**holder,
-				"account_gl_balance": account_gl,
+				"account_gl_balance": gl_cache[gl_key],
 				"holders_sharing_account": balances.holders_sharing_account,
-				"account_is_shared": 1 if balances.account_is_shared else 0,
 				"funded_available_amount": balances.funded_available_amount,
 				"opening_available_amount": balances.opening_available_amount,
 				"current_balance": balances.available_amount,
@@ -334,10 +326,10 @@ def get_pm_pending_clearance_report_data(filters=None):
 			"width": 160,
 		},
 		{
-			"label": _("Account GL Balance (Account-Level)"),
+			"label": _("Account GL Balance"),
 			"fieldname": "account_gl_balance",
 			"fieldtype": "Currency",
-			"width": 180,
+			"width": 150,
 		},
 		{
 			"label": _("Holders on Account"),
@@ -365,15 +357,11 @@ def get_pm_pending_clearance_report_data(filters=None):
 		},
 	]
 
-	gl_cache: dict[tuple[str, str], float] = {}
 	data = []
 	for holder in get_holder_rows(filters):
 		balances = get_holder_balances(holder.name)
 		if balances.available_amount <= 0 and balances.pending_clearance_amount <= 0:
 			continue
-		acc_key = (holder.company or "", holder.petty_cash_account or "")
-		if acc_key not in gl_cache:
-			gl_cache[acc_key] = get_account_gl_balance(holder.petty_cash_account, holder.company)
 		last_dt = frappe.db.sql(
 			"""
 			select max(transaction_date) from `tabPM Clearance`
@@ -384,7 +372,7 @@ def get_pm_pending_clearance_report_data(filters=None):
 		data.append(
 			{
 				**holder,
-				"account_gl_balance": gl_cache[acc_key],
+				"account_gl_balance": balances.account_gl_balance,
 				"holders_sharing_account": balances.holders_sharing_account,
 				"current_balance": balances.available_amount,
 				"pending_clearance_amount": balances.pending_clearance_amount,
