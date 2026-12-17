@@ -36,9 +36,79 @@ from erpnext_extensions.petty_management.utils import get_pm_holder_name
 
 _EPS = 1e-6
 
-# v5.6.32 — PM Clearance Link search + Save eligibility (AND between groups).
+# Clearance eligibility: payment_status × request status (matrix below).
+# Closed+Paid / Closed+Partially Paid / Open+Paid → eligible (when available > 0).
+# Open+Partially Paid / Unpaid / Rejected / Cancelled → not eligible.
 CLEARANCE_ELIGIBLE_PAYMENT_STATUSES = frozenset({"Paid", "Partially Paid"})
+# Kept for diagnostics / older callers; gate logic uses evaluate_clearance_eligibility_matrix.
 CLEARANCE_ELIGIBLE_REQUEST_STATUSES = frozenset({"Closed", "Paid"})
+CLEARANCE_BLOCKED_REQUEST_STATUSES = frozenset({"Rejected", "Cancelled"})
+
+
+def evaluate_clearance_eligibility_matrix(
+	*,
+	payment_status: str | None,
+	status: str | None,
+	is_closed: int | bool | None = 0,
+	docstatus: int | None = 1,
+) -> tuple[bool, str]:
+	"""Authoritative PM Request × Payment status gate for *new* Clearance allocation.
+
+	Matrix:
+	- Closed + Paid → eligible
+	- Closed + Partially Paid → eligible
+	- Open (non-Closed) + Paid → eligible
+	- Open (non-Closed) + Partially Paid → not eligible
+	- Any + Not Paid / unpaid → not eligible
+	- Rejected / Cancelled + any → not eligible
+
+	Does not check funded available amount (caller applies that separately).
+	"""
+	if cint(docstatus) == 2:
+		return False, _("Cancelled PM Requests cannot be selected for clearance.")
+	if cint(docstatus) != 1:
+		return False, _("PM Request must be submitted")
+
+	payment = (payment_status or "").strip()
+	req_status = (status or "").strip()
+	closed = bool(cint(is_closed)) or req_status == "Closed"
+
+	if req_status in CLEARANCE_BLOCKED_REQUEST_STATUSES:
+		return False, _("PM Request status {0} is not eligible for clearance.").format(req_status)
+
+	if payment not in CLEARANCE_ELIGIBLE_PAYMENT_STATUSES:
+		return False, _(
+			"PM Request payment status must be Paid or Partially Paid (got {0})."
+		).format(payment or _("empty"))
+
+	if payment == "Paid":
+		return True, ""
+
+	# Partially Paid: Closed only
+	if payment == "Partially Paid":
+		if closed:
+			return True, ""
+		return False, _(
+			"Open Partially Paid PM Requests cannot be selected for clearance. "
+			"Close the request first, or complete payment."
+		)
+
+	return False, _("PM Request is not eligible for clearance.")
+
+
+def clearance_eligibility_sql(pr_alias: str = "pr") -> str:
+	"""SQL twin of ``evaluate_clearance_eligibility_matrix`` (status/payment only)."""
+	p = pr_alias
+	return f"""
+		IFNULL({p}.docstatus, 0) = 1
+		AND IFNULL({p}.status, '') NOT IN ('Rejected', 'Cancelled')
+		AND IFNULL({p}.payment_status, '') IN ('Paid', 'Partially Paid')
+		AND (
+			IFNULL({p}.payment_status, '') = 'Paid'
+			OR IFNULL({p}.status, '') = 'Closed'
+			OR IFNULL({p}.is_closed, 0) = 1
+		)
+	"""
 
 
 def _skip_funding_availability_over_allocation_gate(doc: Document) -> bool:
@@ -139,17 +209,15 @@ def pm_request_passes_clearance_filters(
 		return False, _("PM Request belongs to another PM Holder")
 	if request_petty_cash_account(req) != (clearance_petty or "").strip():
 		return False, _("PM Request petty cash account does not match this clearance holder")
-	# v5.6.32 — Link search and Save share the same payment_status × status gate.
-	payment_status = (getattr(req, "payment_status", None) or "").strip()
-	status = (getattr(req, "status", None) or "").strip()
-	if payment_status not in CLEARANCE_ELIGIBLE_PAYMENT_STATUSES:
-		return False, _(
-			"PM Request payment status must be Paid or Partially Paid (got {0})."
-		).format(payment_status or _("empty"))
-	if status not in CLEARANCE_ELIGIBLE_REQUEST_STATUSES:
-		return False, _(
-			"PM Request status must be Closed or Paid for clearance (got {0})."
-		).format(status or _("empty"))
+	# payment_status × status matrix (Closed+Partial OK; Open+Partial blocked; Open+Paid OK).
+	ok_matrix, matrix_reason = evaluate_clearance_eligibility_matrix(
+		payment_status=getattr(req, "payment_status", None),
+		status=getattr(req, "status", None),
+		is_closed=getattr(req, "is_closed", 0),
+		docstatus=getattr(req, "docstatus", 0),
+	)
+	if not ok_matrix:
+		return False, matrix_reason
 	paid = get_pm_request_paid_amount(pm_request_name)
 	if paid <= 0:
 		return False, _(
@@ -560,20 +628,19 @@ def pm_request_query_for_pm_clearance(doctype, txt, searchfield, start, page_len
 			)
 		"""
 
+	elig = clearance_eligibility_sql("pr")
 	rows = frappe.db.sql(
 		f"""
 		SELECT pr.name
 		FROM `tabPM Request` pr
 		INNER JOIN `tabPM Holder` h ON h.name = pr.holder
-		WHERE pr.docstatus = 1
+		WHERE {elig}
 			AND IFNULL(h.is_blocked, 0) = 0
 			AND pr.company = %(company)s
 			AND pr.employee = %(employee)s
 			AND pr.holder = %(holder)s
 			AND IFNULL(h.petty_cash_account, '') = %(petty)s
 			AND IFNULL(pr.payment_entry, '') != ''
-			AND IFNULL(pr.payment_status, '') IN ('Paid', 'Partially Paid')
-			AND IFNULL(pr.status, '') IN ('Closed', 'Paid')
 			AND EXISTS (
 				SELECT 1 FROM `tabPayment Entry` pe
 				WHERE pe.name = pr.payment_entry AND pe.docstatus = 1

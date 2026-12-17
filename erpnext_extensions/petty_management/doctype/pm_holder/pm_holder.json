@@ -67,7 +67,7 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "May be shared by multiple PM Holders. GL balance is account-level; holder availability is calculated from PM Requests and PM Clearance allocations.",
+   "description": "May be shared by multiple PM Holders. Account GL Balance is filtered by this holder's Employee Party on this account. Operational availability uses submitted Payment Entries and Clearance reservations — not the shared account total.",
    "fieldname": "petty_cash_account",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -99,24 +99,24 @@
    "label": "Balances"
   },
   {
-   "description": "General Ledger balance of the linked petty cash account filtered by this holder's Employee Party.",
+   "description": "Employee Party GL Outstanding on this holder's petty cash account (party_type=Employee, party=this employee). Independent of Total Paid − Settled. Not an account-wide balance.",
    "fieldname": "account_gl_balance",
    "fieldtype": "Currency",
-   "label": "Account GL Balance",
+   "label": "Employee Party GL Outstanding",
    "read_only": 1
   },
   {
-   "description": "Holder-specific operational availability: submitted PE funding on this holder's PM Requests plus opening advances, minus active Clearance reservations. Not GL.",
+   "description": "Available for Settlement: actual submitted Payment Entry funding plus opening availability, minus active Clearance reservations (including Draft). Does not include unpaid request amounts. Not GL.",
    "fieldname": "current_balance",
    "fieldtype": "Currency",
-   "label": "Total Available",
+   "label": "Available for Settlement",
    "read_only": 1
   },
   {
-   "description": "Holder-specific: sum of Clearance totals awaiting a submitted settlement Journal Entry (excludes Cancelled/Rejected/Draft).",
+   "description": "Pending Settlement: Clearance totals awaiting a submitted settlement Journal Entry. Excludes Draft (see Draft Reservation on PM Balance Report), Cancelled, and Rejected.",
    "fieldname": "pending_clearance_amount",
    "fieldtype": "Currency",
-   "label": "Pending Settlement Amount",
+   "label": "Pending Settlement",
    "read_only": 1
   },
   {
@@ -124,10 +124,10 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Holder-specific: sum of Clearance totals with a submitted settlement Journal Entry.",
+   "description": "Total Settled: Clearance totals with a valid submitted settlement Journal Entry only. Draft or cancelled JEs do not count.",
    "fieldname": "consumed_amount",
    "fieldtype": "Currency",
-   "label": "Settled Amount",
+   "label": "Total Settled",
    "read_only": 1
   },
   {

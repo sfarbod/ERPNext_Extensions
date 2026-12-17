@@ -29,6 +29,13 @@ class HolderBalances:
 	# v5.8.22 — presentation helpers (not separate financial concepts)
 	holders_sharing_account: int = 1
 	account_is_shared: bool = False
+	# Commitment / reservation transparency (v5.8.25 report redesign)
+	total_requested_amount: float = 0.0
+	total_unpaid_amount: float = 0.0
+	draft_reservation_amount: float = 0.0
+	funded_reserved_amount: float = 0.0
+	gl_debit_turnover: float = 0.0
+	gl_credit_turnover: float = 0.0
 
 
 def get_holder(employee: str | None, company: str | None, *, required: bool = True) -> Document | None:
@@ -43,9 +50,51 @@ def get_holder(employee: str | None, company: str | None, *, required: bool = Tr
 
 
 def get_holder_petty_cash_account(holder: str | None) -> str:
+	"""Resolve petty cash account: Holder first, then PM Settings company default."""
 	if not holder:
 		return ""
-	return frappe.db.get_value("PM Holder", holder, "petty_cash_account") or ""
+	row = frappe.db.get_value(
+		"PM Holder", holder, ["petty_cash_account", "company"], as_dict=True
+	)
+	if not row:
+		return ""
+	account = (row.petty_cash_account or "").strip()
+	if account:
+		return account
+	return resolve_default_petty_cash_account(row.company)
+
+
+def resolve_default_petty_cash_account(company: str | None) -> str:
+	"""Company-validated default petty cash account from PM Settings (no hardcoding)."""
+	if not company:
+		return ""
+	from erpnext_extensions.petty_management.utils import get_pm_settings
+
+	settings = get_pm_settings()
+	if not settings:
+		return ""
+	account = (getattr(settings, "default_petty_cash_account", None) or "").strip()
+	if not account:
+		return ""
+	acc_company = frappe.db.get_value("Account", account, "company")
+	if acc_company and acc_company != company:
+		return ""
+	return account
+
+
+def resolve_holder_petty_cash_account(
+	*,
+	holder: str | None = None,
+	petty_cash_account: str | None = None,
+	company: str | None = None,
+) -> str:
+	"""Prefer explicit account, then Holder, then PM Settings default."""
+	explicit = (petty_cash_account or "").strip()
+	if explicit:
+		return explicit
+	if holder:
+		return get_holder_petty_cash_account(holder)
+	return resolve_default_petty_cash_account(company)
 
 
 def clearance_petty_cash_account(doc: Document) -> str:
@@ -323,14 +372,26 @@ def get_holder_balances(
 	if not row:
 		return HolderBalances(0, 0, 0, 0, 0, 0, 0, 0, None, 0, 0, 0, 0)
 
-	# v5.8.25 — Account GL Balance is Employee Party GL on the holder's petty account.
-	account_gl_balance = get_employee_party_gl_balance(
-		row.petty_cash_account, row.company, row.employee, posting_date
+	petty_account = resolve_holder_petty_cash_account(
+		holder=holder,
+		petty_cash_account=row.petty_cash_account,
+		company=row.company,
 	)
-	share_count = count_holders_sharing_petty_account(row.company, row.petty_cash_account) or 1
+	# Employee Party GL on the holder's resolved petty account (not account-wide).
+	account_gl_balance = get_employee_party_gl_balance(
+		petty_account, row.company, row.employee, posting_date
+	)
+	gl_turnover = get_employee_party_gl_turnover(
+		petty_account, row.company, row.employee, posting_date
+	)
+	share_count = count_holders_sharing_petty_account(row.company, petty_account) or 1
 	total_paid = get_holder_paid_amount(holder)
+	request_stats = get_holder_request_commitment_stats(holder)
 	total_allocated = get_holder_allocated_amount(holder, exclude_clearance_name=exclude_clearance_name)
 	funded_reserved = get_holder_funded_reserved_amount(holder, exclude_clearance_name=exclude_clearance_name)
+	draft_reservation = get_holder_draft_reservation_amount(
+		holder, exclude_clearance_name=exclude_clearance_name
+	)
 	funded_available = total_paid - funded_reserved
 	opening_stats = get_holder_opening_balance_stats(holder, exclude_clearance_name=exclude_clearance_name)
 	opening_available = opening_stats["opening_available"]
@@ -355,6 +416,12 @@ def get_holder_balances(
 		opening_allocated_amount=opening_stats["opening_allocated"],
 		holders_sharing_account=share_count,
 		account_is_shared=share_count > 1,
+		total_requested_amount=request_stats["total_requested"],
+		total_unpaid_amount=request_stats["total_unpaid"],
+		draft_reservation_amount=draft_reservation,
+		funded_reserved_amount=funded_reserved,
+		gl_debit_turnover=gl_turnover["debit"],
+		gl_credit_turnover=gl_turnover["credit"],
 	)
 
 
@@ -526,6 +593,11 @@ def get_holder_opening_balance_stats(
 
 
 def get_holder_pending_clearance_amount(holder: str) -> float:
+	"""Non-draft clearance expense totals awaiting a submitted settlement JE.
+
+	Draft Clearances are excluded here and reported via
+	``get_holder_draft_reservation_amount`` so Draft reservation is never silent.
+	"""
 	if not frappe.db.has_table("PM Clearance"):
 		return 0.0
 	# v4.7.2: include docstatus 0 Pending* clearances (approval not yet submitted)
@@ -570,6 +642,103 @@ def get_holder_pending_clearance_amount(holder: str) -> float:
 			holder,
 		)[0][0]
 	)
+
+
+def get_holder_draft_reservation_amount(
+	holder: str, exclude_clearance_name: str | None = None
+) -> float:
+	"""Funded PM Request allocations reserved by Draft Clearances only."""
+	if not frappe.db.has_table("PM Clearance Request Allocation"):
+		return 0.0
+	from erpnext_extensions.petty_management.services.clearance_reservation import (
+		clearance_reserves_pm_request_balance_sql,
+		pm_request_allocation_sql_filter,
+	)
+
+	res = clearance_reserves_pm_request_balance_sql("cl")
+	excl_sql = ""
+	params: list = [holder]
+	if exclude_clearance_name:
+		excl_sql = " AND cl.name != %s "
+		params.append(exclude_clearance_name)
+	return flt(
+		frappe.db.sql(
+			f"""
+			select coalesce(sum(a.allocated_amount), 0)
+			from `tabPM Clearance Request Allocation` a
+			inner join `tabPM Request` pr on pr.name = a.pm_request
+			inner join `tabPM Clearance` cl on cl.name = a.parent and a.parenttype = 'PM Clearance'
+			where pr.holder = %s
+				and a.parentfield = 'request_allocations'
+				and ifnull(a.is_legacy_row, 0) = 0
+				and {pm_request_allocation_sql_filter("a")}
+				and {res}
+				and ifnull(cl.status, '') = 'Draft'
+				and ifnull(cl.docstatus, 0) = 0
+				{excl_sql}
+			""",
+			tuple(params),
+		)[0][0]
+	)
+
+
+def get_holder_request_commitment_stats(holder: str) -> dict[str, float]:
+	"""Total Requested / Paid / Unpaid for submitted holder requests (commitment view).
+
+	Unpaid is never treated as funding or employee debt — commitment indicator only.
+	Paid uses live submitted Pay PE aggregates (same as Total Funded).
+	"""
+	if not holder or not frappe.db.has_table("PM Request"):
+		return {"total_requested": 0.0, "total_paid": 0.0, "total_unpaid": 0.0}
+	from erpnext_extensions.petty_management.services.funding_queries import sum_submitted_pe_amount
+
+	total_requested = 0.0
+	total_paid = 0.0
+	total_unpaid = 0.0
+	for req in frappe.get_all(
+		"PM Request",
+		filters={"holder": holder, "docstatus": 1},
+		fields=["name", "total_requested_amount", "status"],
+	):
+		status = (req.status or "").strip()
+		if status == "Cancelled":
+			continue
+		requested = flt(req.total_requested_amount)
+		paid = flt(sum_submitted_pe_amount(req.name))
+		total_requested += requested
+		total_paid += paid
+		total_unpaid += max(0.0, requested - paid)
+	return {
+		"total_requested": total_requested,
+		"total_paid": total_paid,
+		"total_unpaid": total_unpaid,
+	}
+
+
+def get_employee_party_gl_turnover(
+	petty_cash_account: str | None,
+	company: str | None,
+	employee: str | None,
+	posting_date=None,
+) -> dict[str, float]:
+	"""Cumulative Employee Party debit/credit on the petty cash account (is_cancelled=0)."""
+	if not petty_cash_account or not company or not (employee or "").strip():
+		return {"debit": 0.0, "credit": 0.0}
+	as_on = getdate(posting_date or today())
+	row = frappe.db.sql(
+		"""
+		select coalesce(sum(debit), 0), coalesce(sum(credit), 0)
+		from `tabGL Entry`
+		where account = %s
+			and company = %s
+			and party_type = 'Employee'
+			and party = %s
+			and is_cancelled = 0
+			and posting_date <= %s
+		""",
+		(petty_cash_account, company, employee, as_on),
+	)[0]
+	return {"debit": flt(row[0]), "credit": flt(row[1])}
 
 
 def get_holder_settled_amount(holder: str) -> float:

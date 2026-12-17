@@ -119,8 +119,8 @@ async function main() {
     await page.waitForTimeout(4000);
     evidence.screenshots.d_report = await shot(page, "04_balance_report");
     const body = await page.locator("body").innerText();
-    evidence.scenarios.d_has_column = /Account GL Balance/i.test(body);
-    assert(evidence.scenarios.d_has_column, "D: Account GL Balance column");
+    evidence.scenarios.d_has_column = /Employee Party GL Outstanding|Account GL Balance/i.test(body);
+    assert(evidence.scenarios.d_has_column, "D: Employee Party GL Outstanding column");
     evidence.scenarios.e_report_matches_form =
       Math.abs(Number(fx.report_gl) - Number(fx.live.account_gl_balance)) < 1;
     assert(evidence.scenarios.e_report_matches_form, "E: report/form match");

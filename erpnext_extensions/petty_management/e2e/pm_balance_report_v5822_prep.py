@@ -54,7 +54,7 @@ def prepare_balance_audit_fixtures() -> dict:
 
 	_cols, data = get_pm_balance_report_data({"company": company})
 	gl_values = {round(float(r.get("account_gl_balance") or 0), 2) for r in data}
-	shared_rows = [r for r in data if int(r.get("account_is_shared") or 0) == 1]
+	shared_rows = [r for r in data if int(r.get("holders_sharing_account") or 0) > 1]
 	return {
 		"password": E2E_ADMIN_PASSWORD,
 		"user": {"email": "Administrator", "password": E2E_ADMIN_PASSWORD},
@@ -74,5 +74,11 @@ def prepare_balance_audit_fixtures() -> dict:
 			"account_level_column": any(
 				"Account-Level" in (c.get("label") or "") for c in _cols
 			),
+			"party_gl_column": any(
+				"Employee Party GL Outstanding" in (c.get("label") or "")
+				or "Account GL Balance" in (c.get("label") or "")
+				for c in _cols
+			),
+			"column_fieldnames": [c.get("fieldname") for c in _cols],
 		},
 	}

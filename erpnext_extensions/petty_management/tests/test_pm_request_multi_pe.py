@@ -446,11 +446,13 @@ class TestPaymentEntryListApi(unittest.TestCase):
 		frappe.set_user("Administrator")
 
 
-class TestAllocationNoIsClosed(unittest.TestCase):
-	def test_allocation_service_does_not_reference_is_closed(self):
+class TestAllocationUsesIsClosedForPartialGate(unittest.TestCase):
+	def test_allocation_service_uses_is_closed_for_partial_eligibility(self):
+		"""Closed detection for Partially Paid uses status=Closed OR is_closed=1."""
 		root = pathlib.Path(frappe.get_app_path("erpnext_extensions")) / "petty_management" / "services"
 		text = (root / "allocation_service.py").read_text(encoding="utf-8")
-		self.assertNotIn("is_closed", text)
+		self.assertIn("is_closed", text)
+		self.assertIn("evaluate_clearance_eligibility_matrix", text)
 
 
 if __name__ == "__main__":

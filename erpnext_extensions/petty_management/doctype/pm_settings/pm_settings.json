@@ -14,6 +14,7 @@
   "default_company",
   "section_accounts",
   "default_bank_account",
+  "default_petty_cash_account",
   "default_cost_center",
   "column_break_opts",
   "allow_negative_balance",
@@ -59,6 +60,13 @@
    "fieldname": "default_bank_account",
    "fieldtype": "Link",
    "label": "Default Bank Account",
+   "options": "Account"
+  },
+  {
+   "description": "Optional company default petty cash account used only when a PM Holder has no petty cash account set. Must belong to the Holder company. Never hardcoded.",
+   "fieldname": "default_petty_cash_account",
+   "fieldtype": "Link",
+   "label": "Default Petty Cash Account",
    "options": "Account"
   },
   {
