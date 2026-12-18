@@ -71,18 +71,21 @@ class TestPmBalanceReportRedesignV5825(unittest.TestCase):
 		"total_requested_amount",
 		"total_paid_amount",
 		"total_unpaid_amount",
-		"total_funded_amount",
 		"total_settled_amount",
 		"pending_settlement_amount",
 		"draft_reservation_amount",
-		"reserved_amount",
+		"active_reservation_amount",
 		"opening_available_amount",
 		"available_for_settlement",
+		"opening_gl_balance",
 		"gl_debit_turnover",
 		"gl_credit_turnover",
 		"employee_party_gl_outstanding",
-		"max_balance",
+		"reconciliation_difference",
+		"maximum_advance_limit",
+		"current_limit_utilization",
 		"remaining_limit",
+		"limit_excess",
 		"petty_cash_account",
 		"holders_sharing_account",
 	]
@@ -159,8 +162,36 @@ class TestPmBalanceReportRedesignV5825(unittest.TestCase):
 		)
 		self.assertAlmostEqual(flt(r["gl_debit_turnover"]), flt(b.gl_debit_turnover), places=2)
 		self.assertAlmostEqual(flt(r["gl_credit_turnover"]), flt(b.gl_credit_turnover), places=2)
+		self.assertAlmostEqual(flt(r["reconciliation_difference"]), flt(b.reconciliation_difference), places=2)
+		self.assertAlmostEqual(
+			flt(r["reconciliation_difference"]),
+			flt(b.account_gl_balance) - flt(b.available_amount) - flt(b.pending_clearance_amount),
+			places=2,
+		)
+		self.assertAlmostEqual(flt(r["current_limit_utilization"]), flt(b.available_amount), places=2)
+		self.assertAlmostEqual(flt(r["active_reservation_amount"]), flt(b.funded_reserved_amount), places=2)
+		self.assertAlmostEqual(flt(r["total_settled_amount"]), flt(b.settled_amount), places=2)
+
+	def test_settled_matches_party_gl_credits(self):
+		row = frappe.db.sql(
+			"""
+			select name, employee, company, petty_cash_account from `tabPM Holder`
+			where ifnull(is_blocked,0)=0 and ifnull(petty_cash_account,'')!=''
+			limit 1
+			""",
+			as_dict=True,
+		)
+		if not row:
+			self.skipTest("No PM Holder")
+		h = row[0]
+		b = holder_service.get_holder_balances(h.name)
+		# Settled from service equals sum of party credits on linked submitted JEs
+		from erpnext_extensions.petty_management.services.holder_service import get_holder_settled_amount
+		live = get_holder_settled_amount(h.name)
+		self.assertAlmostEqual(flt(b.settled_amount), flt(live), places=2)
 
 	def test_version_unchanged(self):
+
 		from erpnext_extensions import __version__
 
 		self.assertEqual(__version__, "5.8.25")

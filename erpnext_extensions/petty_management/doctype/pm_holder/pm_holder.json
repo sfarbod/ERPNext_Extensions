@@ -89,9 +89,10 @@
    "options": "Bank Account"
   },
   {
+   "description": "Maximum Advance Limit for new PM Requests. Validation compares (Available for Settlement + new request amount) to this limit unless PM Settings Allow Negative Balance is enabled. Not an accounting GL ceiling.",
    "fieldname": "max_balance",
    "fieldtype": "Currency",
-   "label": "Max Balance"
+   "label": "Maximum Advance Limit"
   },
   {
    "fieldname": "section_balances",

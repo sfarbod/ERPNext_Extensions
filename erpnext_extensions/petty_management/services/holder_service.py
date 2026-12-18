@@ -34,8 +34,13 @@ class HolderBalances:
 	total_unpaid_amount: float = 0.0
 	draft_reservation_amount: float = 0.0
 	funded_reserved_amount: float = 0.0
+	settled_reservation_amount: float = 0.0
 	gl_debit_turnover: float = 0.0
 	gl_credit_turnover: float = 0.0
+	opening_gl_balance: float = 0.0
+	reconciliation_difference: float = 0.0
+	limit_utilization: float = 0.0
+	limit_excess: float = 0.0
 
 
 def get_holder(employee: str | None, company: str | None, *, required: bool = True) -> Document | None:
@@ -397,8 +402,28 @@ def get_holder_balances(
 	opening_available = opening_stats["opening_available"]
 	total_available = funded_available + opening_available
 	pending = get_holder_pending_clearance_amount(holder)
-	settled = get_holder_settled_amount(holder)
-	remaining_limit = (flt(row.max_balance) - total_available) if row.max_balance is not None else None
+	settled = get_holder_settled_amount(
+		holder,
+		petty_cash_account=petty_account,
+		company=row.company,
+		employee=row.employee,
+	)
+	settled_reservation = get_holder_settled_reservation_amount(
+		holder, exclude_clearance_name=exclude_clearance_name
+	)
+	opening_gl = get_employee_party_opening_gl_balance(
+		petty_account, row.company, row.employee, posting_date
+	)
+	# Required ops↔GL invariant (may fail when external party GL exists):
+	# Employee Party GL Outstanding ?= Available for Settlement + Pending Settlement
+	recon_diff = flt(account_gl_balance) - (flt(total_available) + flt(pending))
+	# Limit gate (request_service): projected = available + new request ≤ max_balance.
+	# Utilization = current Available for Settlement; Excess = max(0, utilization − max).
+	limit_utilization = total_available
+	remaining_limit = (flt(row.max_balance) - limit_utilization) if row.max_balance is not None else None
+	limit_excess = (
+		max(0.0, flt(limit_utilization) - flt(row.max_balance)) if row.max_balance is not None else 0.0
+	)
 
 	return HolderBalances(
 		account_gl_balance=account_gl_balance,
@@ -420,8 +445,13 @@ def get_holder_balances(
 		total_unpaid_amount=request_stats["total_unpaid"],
 		draft_reservation_amount=draft_reservation,
 		funded_reserved_amount=funded_reserved,
+		settled_reservation_amount=settled_reservation,
 		gl_debit_turnover=gl_turnover["debit"],
 		gl_credit_turnover=gl_turnover["credit"],
+		opening_gl_balance=opening_gl,
+		reconciliation_difference=recon_diff,
+		limit_utilization=limit_utilization,
+		limit_excess=limit_excess,
 	)
 
 
@@ -644,6 +674,48 @@ def get_holder_pending_clearance_amount(holder: str) -> float:
 	)
 
 
+def get_holder_settled_reservation_amount(
+	holder: str, exclude_clearance_name: str | None = None
+) -> float:
+	"""Funded allocations still reserved by Settled clearances (submitted settlement JE).
+
+	Settled clearances continue to reserve paid funding so it cannot be re-allocated.
+	"""
+	if not frappe.db.has_table("PM Clearance Request Allocation"):
+		return 0.0
+	from erpnext_extensions.petty_management.services.clearance_reservation import (
+		clearance_reserves_pm_request_balance_sql,
+		pm_request_allocation_sql_filter,
+	)
+
+	res = clearance_reserves_pm_request_balance_sql("cl")
+	excl_sql = ""
+	params: list = [holder]
+	if exclude_clearance_name:
+		excl_sql = " AND cl.name != %s "
+		params.append(exclude_clearance_name)
+	return flt(
+		frappe.db.sql(
+			f"""
+			select coalesce(sum(a.allocated_amount), 0)
+			from `tabPM Clearance Request Allocation` a
+			inner join `tabPM Request` pr on pr.name = a.pm_request
+			inner join `tabPM Clearance` cl on cl.name = a.parent and a.parenttype = 'PM Clearance'
+			inner join `tabJournal Entry` je on je.name = cl.journal_entry and je.docstatus = 1
+			where pr.holder = %s
+				and a.parentfield = 'request_allocations'
+				and ifnull(a.is_legacy_row, 0) = 0
+				and {pm_request_allocation_sql_filter("a")}
+				and {res}
+				and cl.docstatus = 1
+				and ifnull(cl.status, '') not in ('Cancelled', 'Rejected')
+				{excl_sql}
+			""",
+			tuple(params),
+		)[0][0]
+	)
+
+
 def get_holder_draft_reservation_amount(
 	holder: str, exclude_clearance_name: str | None = None
 ) -> float:
@@ -741,20 +813,104 @@ def get_employee_party_gl_turnover(
 	return {"debit": flt(row[0]), "credit": flt(row[1])}
 
 
-def get_holder_settled_amount(holder: str) -> float:
-	"""Amount cleared in accounting: submitted clearance + submitted settlement JE only."""
-	if not frappe.db.has_table("PM Clearance"):
+def get_employee_party_opening_gl_balance(
+	petty_cash_account: str | None,
+	company: str | None,
+	employee: str | None,
+	posting_date=None,
+) -> float:
+	"""Net Employee Party opening GL on the petty cash account (is_opening=Yes, not cancelled)."""
+	if not petty_cash_account or not company or not (employee or "").strip():
 		return 0.0
+	as_on = getdate(posting_date or today())
 	return flt(
 		frappe.db.sql(
 			"""
-			select coalesce(sum(cl.total_expense_amount), 0)
-			from `tabPM Clearance` cl
-			inner join `tabJournal Entry` je on je.name = cl.journal_entry and je.docstatus = 1
-			where cl.holder = %s
-				and cl.docstatus = 1
-				and ifnull(cl.status, '') not in ('Cancelled', 'Rejected')
+			select coalesce(sum(debit) - sum(credit), 0)
+			from `tabGL Entry`
+			where account = %s
+				and company = %s
+				and party_type = 'Employee'
+				and party = %s
+				and is_cancelled = 0
+				and ifnull(is_opening, 'No') = 'Yes'
+				and posting_date <= %s
 			""",
-			holder,
+			(petty_cash_account, company, employee, as_on),
 		)[0][0]
 	)
+
+
+def get_holder_settled_amount(
+	holder: str,
+	*,
+	petty_cash_account: str | None = None,
+	company: str | None = None,
+	employee: str | None = None,
+) -> float:
+	"""PM posted settlement: Employee Party credit on petty account from submitted settlement JEs.
+
+	Prefers actual GL party credits (accounting truth). Falls back to Clearance
+	``total_expense_amount`` only when GL rows are missing for a submitted JE.
+	Excludes draft/cancelled JEs and Cancelled/Rejected clearances. Each JE counted once.
+	"""
+	if not frappe.db.has_table("PM Clearance"):
+		return 0.0
+	row = None
+	if not (petty_cash_account and company and employee):
+		row = frappe.db.get_value(
+			"PM Holder", holder, ["petty_cash_account", "company", "employee"], as_dict=True
+		)
+		if not row:
+			return 0.0
+		petty_cash_account = resolve_holder_petty_cash_account(
+			holder=holder, petty_cash_account=row.petty_cash_account, company=row.company
+		)
+		company = row.company
+		employee = row.employee
+	if not petty_cash_account or not company or not employee:
+		return 0.0
+
+	# Unique submitted settlement JEs for this holder
+	je_names = frappe.db.sql(
+		"""
+		select distinct cl.journal_entry, cl.total_expense_amount
+		from `tabPM Clearance` cl
+		inner join `tabJournal Entry` je on je.name = cl.journal_entry and je.docstatus = 1
+		where cl.holder = %s
+			and cl.docstatus = 1
+			and ifnull(cl.status, '') not in ('Cancelled', 'Rejected')
+			and ifnull(cl.journal_entry, '') != ''
+		""",
+		holder,
+		as_dict=True,
+	)
+	total = 0.0
+	seen: set[str] = set()
+	for je_row in je_names:
+		je = (je_row.journal_entry or "").strip()
+		if not je or je in seen:
+			continue
+		seen.add(je)
+		party_net_credit = flt(
+			frappe.db.sql(
+				"""
+				select coalesce(sum(credit) - sum(debit), 0)
+				from `tabGL Entry`
+				where voucher_type = 'Journal Entry'
+					and voucher_no = %s
+					and account = %s
+					and company = %s
+					and party_type = 'Employee'
+					and party = %s
+					and is_cancelled = 0
+				""",
+				(je, petty_cash_account, company, employee),
+			)[0][0]
+		)
+		if abs(party_net_credit) > 1e-9:
+			total += party_net_credit
+		else:
+			# Submitted JE with no party GL yet (edge): fall back to clearance expense
+			total += flt(je_row.total_expense_amount)
+	return total

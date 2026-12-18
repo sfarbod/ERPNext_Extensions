@@ -75,8 +75,9 @@ def prepare_balance_audit_fixtures() -> dict:
 				"Account-Level" in (c.get("label") or "") for c in _cols
 			),
 			"party_gl_column": any(
-				"Employee Party GL Outstanding" in (c.get("label") or "")
-				or "Account GL Balance" in (c.get("label") or "")
+				"Closing Employee Party GL Outstanding" in (c.get("label") or "")
+				or "Employee Party GL Outstanding" in (c.get("label") or "")
+				or "Reconciliation Difference" in (c.get("label") or "")
 				for c in _cols
 			),
 			"column_fieldnames": [c.get("fieldname") for c in _cols],

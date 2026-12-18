@@ -20,7 +20,7 @@ frappe.query_reports["PM Balance Report"] = {
 	onload(report) {
 		report.page.add_inner_message(
 			__(
-				"Read left to right: (1) Requested / Paid / Unpaid commitment — (2) Funded, Settled, Pending, Draft Reservation, Available for Settlement — (3) Employee Party GL Outstanding (accounting, not Total Paid − Settled) — (4) Limits. Unpaid is never employee debt. Draft Reservation is shown separately from Pending Settlement."
+				"Story: Requested→Paid/Unpaid → Settled (PM JE only) / Pending / Draft / Active Reservation / Available → Opening GL / Turnover / Closing Party GL → Reconciliation Difference (GL − Available − Pending; non-zero means external party GL or unlinked PE) → Limit = Max − Available (utilization is Available for Settlement)."
 			)
 		);
 	},

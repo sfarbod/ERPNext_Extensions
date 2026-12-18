@@ -70,7 +70,7 @@ async function main() {
     await page.waitForTimeout(4000);
     evidence.screenshots.report = await shot(page, "01_balance_report");
     const bodyText = await page.locator("body").innerText();
-    evidence.scenarios.report_has_account_level = /Employee Party GL Outstanding|Account GL Balance|Total Paid|Available for Settlement/i.test(
+    evidence.scenarios.report_has_account_level = /Closing Employee Party GL Outstanding|Reconciliation Difference|Available for Settlement|Total Settled/i.test(
       bodyText
     );
     assert(

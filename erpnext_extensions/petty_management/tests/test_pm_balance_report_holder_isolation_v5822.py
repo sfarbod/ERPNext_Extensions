@@ -82,7 +82,7 @@ class TestPmBalanceReportHolderIsolationV5822(unittest.TestCase):
 		self.assertIn(hb, rows)
 		self.assertGreaterEqual(cint_safe(rows[ha]["holders_sharing_account"]), 2)
 		labels = [c["label"] for c in _cols]
-		self.assertIn("Employee Party GL Outstanding", labels)
+		self.assertTrue(any("Employee Party GL Outstanding" in (lbl or "") for lbl in labels))
 		self.assertFalse(any("Account-Level" in (lbl or "") for lbl in labels))
 
 	def test_funding_a_does_not_change_b_operational(self):

@@ -39,29 +39,34 @@ def get_holder_rows(filters=None):
 
 
 def get_pm_balance_report_data(filters=None):
-	"""PM Balance Report — left-to-right financial story (commitment → ops → GL → limits)."""
+	"""PM Balance Report — commitment → funding/settlement → GL → limits.
+
+	Invariant (may fail with external party GL):
+	Employee Party GL Outstanding ?= Available for Settlement + Pending Settlement.
+	Difference is exposed as Reconciliation Difference (never forced to zero).
+	"""
 	columns = [
-		# Group 1 — Request / Commitment
+		# Group A — Request / Commitment
 		{
 			"label": _("Employee"),
 			"fieldname": "employee",
 			"fieldtype": "Link",
 			"options": "Employee",
-			"width": 130,
+			"width": 120,
 		},
 		{
 			"label": _("PM Holder"),
 			"fieldname": "holder",
 			"fieldtype": "Link",
 			"options": "PM Holder",
-			"width": 160,
+			"width": 150,
 		},
 		{
 			"label": _("Company"),
 			"fieldname": "company",
 			"fieldtype": "Link",
 			"options": "Company",
-			"width": 140,
+			"width": 130,
 		},
 		{
 			"label": _("Total Requested"),
@@ -70,29 +75,23 @@ def get_pm_balance_report_data(filters=None):
 			"width": 130,
 		},
 		{
-			"label": _("Total Paid"),
+			"label": _("Total Paid / Funded"),
 			"fieldname": "total_paid_amount",
 			"fieldtype": "Currency",
-			"width": 130,
+			"width": 140,
 		},
 		{
 			"label": _("Total Unpaid"),
 			"fieldname": "total_unpaid_amount",
 			"fieldtype": "Currency",
-			"width": 130,
+			"width": 120,
 		},
-		# Group 2 — Operational Funding and Settlement
+		# Group B — Funding and Settlement (operational)
 		{
-			"label": _("Total Funded"),
-			"fieldname": "total_funded_amount",
-			"fieldtype": "Currency",
-			"width": 130,
-		},
-		{
-			"label": _("Total Settled"),
+			"label": _("Total Settled (PM JE)"),
 			"fieldname": "total_settled_amount",
 			"fieldtype": "Currency",
-			"width": 130,
+			"width": 140,
 		},
 		{
 			"label": _("Pending Settlement"),
@@ -104,13 +103,13 @@ def get_pm_balance_report_data(filters=None):
 			"label": _("Draft Reservation"),
 			"fieldname": "draft_reservation_amount",
 			"fieldtype": "Currency",
-			"width": 140,
+			"width": 130,
 		},
 		{
-			"label": _("Reserved Amount"),
-			"fieldname": "reserved_amount",
+			"label": _("Active Reservation"),
+			"fieldname": "active_reservation_amount",
 			"fieldtype": "Currency",
-			"width": 130,
+			"width": 140,
 		},
 		{
 			"label": _("Opening Available"),
@@ -124,39 +123,63 @@ def get_pm_balance_report_data(filters=None):
 			"fieldtype": "Currency",
 			"width": 150,
 		},
-		# Group 3 — Accounting / General Ledger
+		# Group C — Accounting Position
+		{
+			"label": _("Opening GL Balance"),
+			"fieldname": "opening_gl_balance",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
 		{
 			"label": _("GL Debit Turnover"),
 			"fieldname": "gl_debit_turnover",
 			"fieldtype": "Currency",
-			"width": 140,
+			"width": 130,
 		},
 		{
 			"label": _("GL Credit Turnover"),
 			"fieldname": "gl_credit_turnover",
 			"fieldtype": "Currency",
-			"width": 140,
+			"width": 130,
 		},
 		{
-			"label": _("Employee Party GL Outstanding"),
+			"label": _("Closing Employee Party GL Outstanding"),
 			"fieldname": "employee_party_gl_outstanding",
 			"fieldtype": "Currency",
-			"width": 170,
-		},
-		# Group 4 — Limits and Control
-		{
-			"label": _("Maximum Limit"),
-			"fieldname": "max_balance",
-			"fieldtype": "Currency",
-			"width": 120,
+			"width": 180,
 		},
 		{
-			"label": _("Remaining Limit / Limit Excess"),
-			"fieldname": "remaining_limit",
+			"label": _("Reconciliation Difference"),
+			"fieldname": "reconciliation_difference",
 			"fieldtype": "Currency",
 			"width": 160,
 		},
-		# Context (narrow / secondary)
+		# Group D — Limit Control
+		{
+			"label": _("Maximum Advance Limit"),
+			"fieldname": "maximum_advance_limit",
+			"fieldtype": "Currency",
+			"width": 140,
+		},
+		{
+			"label": _("Current Limit Utilization"),
+			"fieldname": "current_limit_utilization",
+			"fieldtype": "Currency",
+			"width": 150,
+		},
+		{
+			"label": _("Remaining Limit"),
+			"fieldname": "remaining_limit",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
+		{
+			"label": _("Limit Excess"),
+			"fieldname": "limit_excess",
+			"fieldtype": "Currency",
+			"width": 120,
+		},
+		# Context
 		{
 			"label": _("Petty Cash Account"),
 			"fieldname": "petty_cash_account",
@@ -172,7 +195,6 @@ def get_pm_balance_report_data(filters=None):
 		},
 	]
 
-	# Cache Employee Party GL by (company, account, employee) — never reuse across employees.
 	gl_cache: dict[tuple[str, str, str], float] = {}
 	data = []
 	for holder in get_holder_rows(filters):
@@ -181,13 +203,11 @@ def get_pm_balance_report_data(filters=None):
 		gl_key = (holder.company or "", holder.petty_cash_account or "", emp)
 		if gl_key not in gl_cache:
 			gl_cache[gl_key] = balances.account_gl_balance
-		# Reserved Amount = all active funded reservations (Draft + Pending + Settled lifecycle).
-		# Draft Reservation and Pending Settlement are components (Pending uses expense totals;
-		# Draft uses allocation amounts). They do not sum to Reserved when Settled still reserves.
-		reserved = flt(balances.funded_reserved_amount)
+		# Active Reservation = Draft + Pending allocations + Settled-still-reserving.
+		active_reservation = flt(balances.funded_reserved_amount)
 		data.append(
 			{
-				"name": holder.name,  # backward-compatible row key (same as holder)
+				"name": holder.name,
 				"employee": holder.employee,
 				"employee_name": holder.employee_name,
 				"holder": holder.name,
@@ -196,26 +216,34 @@ def get_pm_balance_report_data(filters=None):
 				"total_requested_amount": balances.total_requested_amount,
 				"total_paid_amount": balances.total_paid_amount,
 				"total_unpaid_amount": balances.total_unpaid_amount,
+				# Total Paid / Funded are identical (valid submitted Pay PEs only).
 				"total_funded_amount": balances.total_paid_amount,
 				"total_settled_amount": balances.settled_amount,
 				"pending_settlement_amount": balances.pending_clearance_amount,
 				"draft_reservation_amount": balances.draft_reservation_amount,
-				"reserved_amount": reserved,
+				"active_reservation_amount": active_reservation,
+				"settled_reservation_amount": balances.settled_reservation_amount,
 				"opening_available_amount": balances.opening_available_amount,
 				"available_for_settlement": balances.available_amount,
+				"opening_gl_balance": balances.opening_gl_balance,
 				"gl_debit_turnover": balances.gl_debit_turnover,
 				"gl_credit_turnover": balances.gl_credit_turnover,
 				"employee_party_gl_outstanding": gl_cache[gl_key],
-				"max_balance": holder.max_balance,
+				"reconciliation_difference": balances.reconciliation_difference,
+				"maximum_advance_limit": holder.max_balance,
+				"current_limit_utilization": balances.limit_utilization,
 				"remaining_limit": balances.remaining_limit,
+				"limit_excess": balances.limit_excess,
 				"holders_sharing_account": balances.holders_sharing_account,
-				# Backward-compatible aliases used by older tests / Holder refresh UI
+				# Backward-compatible aliases
 				"account_gl_balance": gl_cache[gl_key],
 				"current_balance": balances.available_amount,
 				"funded_available_amount": balances.funded_available_amount,
 				"pending_clearance_amount": balances.pending_clearance_amount,
 				"consumed_amount": balances.settled_amount,
-				"funded_reserved_amount": reserved,
+				"funded_reserved_amount": active_reservation,
+				"reserved_amount": active_reservation,
+				"max_balance": holder.max_balance,
 			}
 		)
 	return columns, data
