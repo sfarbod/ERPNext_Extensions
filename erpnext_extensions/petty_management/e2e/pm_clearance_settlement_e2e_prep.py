@@ -71,6 +71,7 @@ def prepare() -> dict:
 		"supplier": supplier,
 		"supplier_name": supplier_name,
 		"purchase_invoice": pi.name,
+		"purchase_invoice_bill_no": pi.bill_no,
 		"purchase_order": po.name,
 		"supplier_advance_account": advance_account,
 	}

@@ -117,6 +117,11 @@ class PMClearance(Document):
 		Draft can be repaired, but must still reject nonexistent / deleted / other
 		cancelled Links. See RELEASE_5_5_42.md safety audit.
 		"""
+		from erpnext_extensions.petty_management.services.draft_approval_guards import (
+			assert_pending_not_editable_before_link_check,
+		)
+
+		assert_pending_not_editable_before_link_check(self)
 		if self._action == "cancel":
 			return
 		# Honor non-Return ignore_links (tests / rare callers).

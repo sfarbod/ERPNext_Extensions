@@ -153,7 +153,7 @@ async function main() {
         ).find((a) => /^Delete PM Request$/i.test((a.textContent || "").trim()));
         item.click();
       });
-      const confirm = page.locator(".modal-dialog:visible button.btn-primary").first();
+      const confirm = page.locator(".modal-dialog:visible button.btn-modal-primary, .modal-dialog:visible button.btn-primary").first();
       await confirm.waitFor({ state: "visible", timeout: 60000 });
       await confirm.click();
       await page.waitForTimeout(2500);

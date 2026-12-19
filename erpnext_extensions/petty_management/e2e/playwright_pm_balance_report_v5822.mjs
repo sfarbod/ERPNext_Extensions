@@ -61,7 +61,7 @@ async function main() {
   });
   const page = await context.newPage();
   try {
-    await login(page, fx.user.email, fx.password || process.env.FRAPPE_E2E_PASSWORD || "admin");
+    await login(page, fx.user.email, fx.password || process.env.FRAPPE_E2E_PASSWORD);
 
     const reportUrl =
       `${BASE}/app/query-report/PM%20Balance%20Report` +

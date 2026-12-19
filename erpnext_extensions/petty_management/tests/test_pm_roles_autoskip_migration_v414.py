@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import unittest
+
 import frappe
-from frappe.tests.utils import FrappeTestCase
 
 from erpnext_extensions.patches.post_model_sync.migrate_pm_roles_autoskip_v414 import (
 	DOCTYPE_PERMS,
@@ -47,7 +48,7 @@ def _make_user(email: str, roles: list[str], *, enabled: int = 1) -> str:
 	return email
 
 
-class TestPMRolesAutoskipMigrationV414(FrappeTestCase):
+class TestPMRolesAutoskipMigrationV414(unittest.TestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		for email in (
@@ -126,3 +127,11 @@ class TestPMRolesAutoskipMigrationV414(FrappeTestCase):
 			)
 			if doctype in ("PM Request", "PM Clearance", "PM Opening Advance", "PM Holder"):
 				self.assertTrue(sm and int(sm[0].delete or 0) == 1, msg=doctype)
+		reviewer = frappe.get_all(
+			"DocPerm",
+			filters={"parent": "PM Clearance", "role": "Petty Management Clearance Reviewer"},
+			fields=["read", "write", "submit"],
+		)
+		self.assertTrue(reviewer and int(reviewer[0].read or 0) == 1)
+		self.assertTrue(int(reviewer[0].write or 0) == 1)
+		self.assertTrue(int(reviewer[0].submit or 0) == 1)

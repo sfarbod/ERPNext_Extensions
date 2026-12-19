@@ -7,6 +7,7 @@ import frappe
 from frappe.utils import flt, today
 from frappe.utils.password import update_password
 
+from erpnext_extensions.petty_management.e2e.pm_e2e_pi import fresh_submitted_pi
 from erpnext_extensions.petty_management.services.workflow_utils import resolve_workflow_state_link
 from erpnext_extensions.petty_management.tests import test_pm_clearance as tpm
 from erpnext_extensions.petty_management.tests.test_pm_pending_remark_edit_v506 import REVIEWER_ROLE
@@ -54,19 +55,7 @@ def _ensure_user(email: str, roles: list[str]) -> str:
 
 
 def _existing_submitted_pi() -> str:
-	rows = frappe.db.sql(
-		"""
-		select name
-		from `tabPurchase Invoice`
-		where docstatus = 1 and ifnull(outstanding_amount, 0) >= 1
-		order by modified desc
-		limit 1
-		""",
-		as_dict=True,
-	)
-	if not rows:
-		frappe.throw("No submitted Purchase Invoice available for v5.1.4 E2E")
-	return rows[0].name
+	return fresh_submitted_pi(ALLOCATED)
 
 
 @frappe.whitelist()
@@ -102,9 +91,6 @@ def prepare_v514_deadlock_fixtures() -> dict:
 	frappe.db.set_value("Employee", emp, "user_id", holder, update_modified=False)
 	tpm._make_holder(emp)
 
-	frappe.db.set_value(
-		"Purchase Invoice", pi_name, "outstanding_amount", ALLOCATED, update_modified=False
-	)
 	req, pe = tpm._fund_pm_request(emp, ALLOCATED)
 
 	cl = frappe.new_doc("PM Clearance")

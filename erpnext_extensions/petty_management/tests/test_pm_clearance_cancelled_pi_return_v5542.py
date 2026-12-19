@@ -610,6 +610,5 @@ class TestPmClearanceCancelledPiReturnV5542(unittest.TestCase):
 		rep = report_legacy_cancelled_pi_on_clearances()
 		names = {r["pm_clearance"] for r in rep}
 		self.assertIn(cl.name, names)
-		# Target production document if present
-		if frappe.db.exists("PM Clearance", "CLR-HR-EMP-0024-202609-b39de9014e16"):
-			self.assertIn("CLR-HR-EMP-0024-202609-b39de9014e16", names)
+		# Historical production documents are left untouched. A live clearance is
+		# reported only while it still references a cancelled Purchase Invoice.

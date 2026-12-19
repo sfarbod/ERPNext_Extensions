@@ -455,7 +455,45 @@ def get_holder_balances(
 	)
 
 
+def assert_can_read_holder_context(employee: str | None, company: str | None) -> None:
+	"""Deny holder balance/GL context to users who cannot see that employee's PM records."""
+	from erpnext_extensions.petty_management.permissions import (
+		_is_pm_visibility_unrestricted,
+		_user_employee,
+	)
+
+	if _is_pm_visibility_unrestricted():
+		return
+	employee = (employee or "").strip()
+	company = (company or "").strip()
+	if not employee or not company:
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	user = frappe.session.user
+	if _user_employee(user) == employee:
+		return
+	holder_name = get_pm_holder_name(employee, company)
+	if holder_name and frappe.has_permission("PM Holder", "read", doc=holder_name):
+		return
+	for doctype, fields in (
+		("PM Request", ("manager_approver", "finance_approver", "ceo_approver")),
+		("PM Clearance", ("manager_approver", "finance_approver")),
+	):
+		for field in fields:
+			if not frappe.db.has_column(doctype, field):
+				continue
+			if frappe.db.exists(doctype, {"employee": employee, "company": company, field: user}):
+				return
+	from erpnext_extensions.petty_management.services.clearance_finance_review import (
+		user_has_clearance_finance_review_role,
+	)
+
+	if user_has_clearance_finance_review_role(user):
+		return
+	frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
 def get_holder_context(employee: str | None, company: str | None, posting_date=None) -> dict:
+	assert_can_read_holder_context(employee, company)
 	holder = get_holder(employee, company, required=False)
 	if not holder:
 		return {}
@@ -464,7 +502,7 @@ def get_holder_context(employee: str | None, company: str | None, posting_date=N
 		"name": holder.name,
 		"employee": holder.employee,
 		"company": holder.company,
-		"petty_cash_account": holder.petty_cash_account,
+		"petty_cash_account": get_holder_petty_cash_account(holder.name) or holder.petty_cash_account,
 		"max_balance": holder.max_balance,
 		"default_employee_bank_account": holder.default_employee_bank_account,
 		"account_gl_balance": balances.account_gl_balance,
@@ -637,6 +675,7 @@ def get_holder_pending_clearance_amount(holder: str) -> float:
 			select coalesce(sum(cl.total_expense_amount), 0)
 			from `tabPM Clearance` cl
 			where cl.holder = %s
+				and ifnull(cl.docstatus, 0) < 2
 				and ifnull(cl.status, '') not in ('Cancelled', 'Rejected', 'Draft')
 				and (
 					(

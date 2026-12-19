@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import frappe
+from frappe.utils import flt
 from frappe.utils.password import update_password
 
 from erpnext_extensions.e2e.e2e_fixture import e2e_run_context
 from erpnext_extensions.petty_management.tests import test_pm_clearance as tpm
-from erpnext_extensions.petty_management.tests.test_pm_request_cancel_delete import (
-	_make_clearance,
-	_set_clearance_status,
+from erpnext_extensions.petty_management.services.allocation_service import (
+	sum_prior_pm_request_allocations,
 )
+from erpnext_extensions.petty_management.services.request_lifecycle_eligibility import (
+	get_pm_request_cancel_blockers,
+)
+from erpnext_extensions.petty_management.tests.test_pm_request_cancel_delete import _make_clearance
 from erpnext_extensions.petty_management.tests.test_pm_request_multi_pe import (
 	_create_funding_pe,
 	_ensure_pm_settings_bank,
@@ -107,8 +111,26 @@ def prepare_cancel_action_hidden_closed() -> dict:
 	}
 
 
+def _reservation_snapshot(pm_request: str, clearance: str | None = None) -> dict:
+	reserved = flt(sum_prior_pm_request_allocations(pm_request, None))
+	clearance_state = None
+	if clearance and frappe.db.exists("PM Clearance", clearance):
+		clearance_state = frappe.db.get_value(
+			"PM Clearance",
+			clearance,
+			["name", "docstatus", "workflow_state", "status"],
+			as_dict=True,
+		)
+	return {
+		"reserved": reserved,
+		"clearance": clearance_state,
+		"clearance_exists": bool(clearance_state),
+	}
+
+
 @frappe.whitelist()
 def prepare_cancel_action_hidden_draft_clearance() -> dict:
+	"""Keep the draft Clearance reservation intact; do not cancel the funding PE."""
 	_site_ready()
 	user = _ensure_accountant_user()
 	emp = tpm._make_employee()
@@ -117,14 +139,74 @@ def prepare_cancel_action_hidden_draft_clearance() -> dict:
 	pe = _create_funding_pe(req, 35_000)
 	_sync_funding_fields(req)
 	cl = _make_clearance(emp, req, 5_000, submit=False)
-	frappe.get_doc("Payment Entry", pe).cancel()
-	_sync_funding_fields(req)
-	_set_clearance_status(cl, "Draft", docstatus=0)
 	frappe.db.commit()
+
+	reservation = _reservation_snapshot(req, cl)
+	pe_cancel_blocked = False
+	pe_cancel_error = ""
+	try:
+		frappe.get_doc("Payment Entry", pe).cancel()
+		frappe.db.commit()
+	except Exception as exc:
+		pe_cancel_blocked = True
+		pe_cancel_error = str(exc)
+		frappe.db.rollback()
+
+	pe_docstatus = cint_docstatus("Payment Entry", pe)
+	if not pe_cancel_blocked or pe_docstatus != 1:
+		frappe.throw(
+			"Payment Entry cancel must remain blocked while the draft Clearance reservation is active."
+		)
+	if reservation["reserved"] < 5_000 - 0.01:
+		frappe.throw(f"Draft Clearance reservation missing: {reservation}")
+
 	return {
 		**e2e_run_context(),
 		"pm_request": req,
+		"payment_entry": pe,
 		"clearance": cl,
 		"user": user,
 		"expect_cancel_visible": False,
+		"reservation": reservation,
+		"pe_cancel_blocked": pe_cancel_blocked,
+		"pe_cancel_error": pe_cancel_error[:500],
+		"pe_docstatus": pe_docstatus,
+		"cancel_blockers": get_pm_request_cancel_blockers(req),
 	}
+
+
+@frappe.whitelist()
+def cleanup_cancel_action_draft_clearance(pm_request: str, clearance: str) -> dict:
+	"""Release the test reservation through the supported Draft delete path."""
+	from erpnext_extensions.petty_management.services.draft_approval_guards import (
+		is_pending_approval_workflow,
+	)
+	from erpnext_extensions.petty_management.services.workflow_utils import apply_pm_workflow
+
+	_site_ready()
+	before = _reservation_snapshot(pm_request, clearance)
+	if frappe.db.exists("PM Clearance", clearance):
+		doc = frappe.get_doc("PM Clearance", clearance)
+		if is_pending_approval_workflow(doc):
+			apply_pm_workflow(doc, "PM Return for Correction")
+			frappe.db.commit()
+			doc = frappe.get_doc("PM Clearance", clearance)
+		if cint_docstatus("PM Clearance", clearance) == 0:
+			frappe.delete_doc("PM Clearance", clearance, ignore_permissions=True)
+			frappe.db.commit()
+		elif cint_docstatus("PM Clearance", clearance) == 1:
+			doc.cancel()
+			frappe.db.commit()
+	after = _reservation_snapshot(pm_request, clearance)
+	return {
+		"before": before,
+		"after": after,
+		"released": after["reserved"] <= 0.01 and not after["clearance_exists"],
+		"payment_entry_untouched": True,
+	}
+
+
+def cint_docstatus(doctype: str, name: str) -> int:
+	from frappe.utils import cint
+
+	return cint(frappe.db.get_value(doctype, name, "docstatus"))

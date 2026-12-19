@@ -166,8 +166,9 @@ class TestPmRequestCancelActionV485(unittest.TestCase):
 		tpm._make_holder(emp)
 		req, pe = _funded_request(emp, 40_000)
 		cl = _make_clearance(emp, req, 4_000, submit=False)
-		frappe.get_doc("Payment Entry", pe).cancel()
-		_sync_funding_fields(req)
+		with self.assertRaises(ValidationError):
+			frappe.get_doc("Payment Entry", pe).cancel()
+		self.assertEqual(cint(frappe.db.get_value("Payment Entry", pe, "docstatus")), 1)
 		_set_clearance_status(cl, "Draft", docstatus=0)
 		flags = _flags(req, user=ACCOUNTANT_USER)
 		self.assertFalse(flags["can_cancel_pm_request"])

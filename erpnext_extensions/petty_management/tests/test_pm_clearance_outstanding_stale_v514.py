@@ -33,18 +33,15 @@ def _wf_title(link: str | None) -> str:
 
 
 def _existing_submitted_pi(min_outstanding: float = 1.0) -> str | None:
-	rows = frappe.db.sql(
-		"""
-		select name
-		from `tabPurchase Invoice`
-		where docstatus = 1 and ifnull(outstanding_amount, 0) >= %s
-		order by modified desc
-		limit 1
-		""",
-		(min_outstanding,),
-		as_dict=True,
-	)
-	return rows[0].name if rows else None
+	"""Create a dedicated submitted PI so leftover reservations cannot leak across tests."""
+	amount = max(float(min_outstanding or 1.0), 50_000.0)
+	pi = pm_ct._make_pi_outstanding(amount)
+	try:
+		pi.insert(ignore_permissions=True)
+		pi.submit()
+	except Exception:
+		return None
+	return pi.name
 
 
 class TestPMClearanceOutstandingStaleV514(unittest.TestCase):

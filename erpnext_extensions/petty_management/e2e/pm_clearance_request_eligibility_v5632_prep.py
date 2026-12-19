@@ -6,6 +6,8 @@ from __future__ import annotations
 import frappe
 from frappe.utils import flt, today
 
+from erpnext_extensions.petty_management.e2e.pm_e2e_auth import get_e2e_admin_password
+from erpnext_extensions.petty_management.e2e.pm_e2e_pi import fresh_submitted_pi
 from erpnext_extensions.petty_management.services.allocation_service import (
 	get_pm_request_available_amount,
 	pm_request_query_for_pm_clearance,
@@ -24,8 +26,7 @@ TARGET_LIVE = "REQ-HR-EMP-0023-2026-09-00001"
 
 
 def _admin_password() -> str:
-	# Desk E2E default; override via site conf when present.
-	return (frappe.conf.get("admin_password") or "admin").strip() or "admin"
+	return get_e2e_admin_password()
 
 def _ensure_user() -> str:
 	"""Return a Desk login that already exists (no User insert)."""
@@ -34,17 +35,7 @@ def _ensure_user() -> str:
 	return USER
 
 def _existing_pi() -> str:
-	rows = frappe.db.sql(
-		"""
-		select name from `tabPurchase Invoice`
-		where docstatus = 1 and ifnull(outstanding_amount, 0) >= 1
-		order by modified desc limit 1
-		""",
-		as_dict=True,
-	)
-	if not rows:
-		frappe.throw("No submitted Purchase Invoice for v5.6.32 E2E")
-	return rows[0].name
+	return fresh_submitted_pi(100_000)
 
 
 @frappe.whitelist()
@@ -78,7 +69,6 @@ def prepare_eligibility_fixtures() -> dict:
 		)
 	pi = _existing_pi()
 	orig_out = flt(frappe.db.get_value("Purchase Invoice", pi, "outstanding_amount"))
-	frappe.db.set_value("Purchase Invoice", pi, "outstanding_amount", 100_000, update_modified=False)
 
 	# A: Partially Paid + Closed with 50k available (requested 63k, paid 50k)
 	req_ok = _new_submitted_request(emp, 63_000)

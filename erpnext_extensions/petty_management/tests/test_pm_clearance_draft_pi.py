@@ -561,7 +561,8 @@ class TestPMClearanceDraftPI(unittest.TestCase):
 		self.assertEqual(_wf_title(cl.workflow_state), "Approved")
 		self.assertEqual((cl.status or "").strip(), "Approved")
 		self.assertEqual(cint(cl.docstatus), 1)
-		self.assertGreater(
+		# Draft already reserved this request amount; Finance Approve must not drop it.
+		self.assertEqual(
 			flt(sum_prior_pm_request_allocations(req, exclude_clearance_name=None)),
 			reserved_before,
 		)

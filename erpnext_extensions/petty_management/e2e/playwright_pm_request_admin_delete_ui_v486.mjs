@@ -104,7 +104,7 @@ async function clickActionsMenuItem(page, label) {
 async function clickConfirmModal(page) {
   const modal = page.locator(".modal-dialog:visible").first();
   await modal.waitFor({ timeout: 60000 });
-  await modal.locator("button.btn-primary").first().click();
+  await modal.locator("button.btn-modal-primary, button.btn-primary").first().click();
 }
 
 async function waitForDeleteAction(page, expectVisible, timeoutMs = 90000) {

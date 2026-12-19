@@ -217,7 +217,11 @@ def migrate_all_legacy_pending_submitted_docs() -> dict:
 	}
 
 	for name in stats["request_names"]:
-		doc = frappe.get_doc("PM Request", name)
+		from erpnext_extensions.petty_management.services.request_api_guard import (
+			get_pm_request_doc_internal,
+		)
+
+		doc = get_pm_request_doc_internal(name)
 		row = convert_legacy_pending_doc_to_draft_lifecycle(doc)
 		report["converted_requests"].append(row)
 

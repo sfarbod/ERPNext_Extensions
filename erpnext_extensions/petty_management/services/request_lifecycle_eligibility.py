@@ -284,7 +284,11 @@ def get_pm_request_delete_blockers(doc: Document | str) -> list[str]:
 	)
 
 	if isinstance(doc, str):
-		_doc_for_pending = frappe.get_doc("PM Request", name)
+		from erpnext_extensions.petty_management.services.request_api_guard import (
+			get_pm_request_doc_internal,
+		)
+
+		_doc_for_pending = get_pm_request_doc_internal(name)
 	else:
 		_doc_for_pending = doc
 	if is_pending_approval_workflow(_doc_for_pending):

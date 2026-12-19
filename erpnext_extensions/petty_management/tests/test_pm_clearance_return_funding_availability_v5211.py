@@ -32,18 +32,15 @@ def _wf_title(link: str | None) -> str:
 
 
 def _existing_submitted_pi(min_outstanding: float = 1.0) -> str | None:
-	rows = frappe.db.sql(
-		"""
-		select name
-		from `tabPurchase Invoice`
-		where docstatus = 1 and ifnull(outstanding_amount, 0) >= %s
-		order by modified desc
-		limit 1
-		""",
-		(min_outstanding,),
-		as_dict=True,
-	)
-	return rows[0].name if rows else None
+	"""Create a dedicated submitted PI so leftover reservations cannot leak across tests."""
+	amount = max(float(min_outstanding or 1.0), 50_000.0)
+	pi = pm_ct._make_pi_outstanding(amount)
+	try:
+		pi.insert(ignore_permissions=True)
+		pi.submit()
+	except Exception:
+		return None
+	return pi.name
 
 
 class TestPmClearanceReturnFundingAvailabilityV5211(unittest.TestCase):
@@ -98,7 +95,11 @@ class TestPmClearanceReturnFundingAvailabilityV5211(unittest.TestCase):
 		pm_ct._make_holder(emp)
 
 		frappe.db.set_value(
-			"Purchase Invoice", pi_name, "outstanding_amount", funded, update_modified=False
+			"Purchase Invoice",
+			pi_name,
+			"outstanding_amount",
+			funded + reserved,
+			update_modified=False,
 		)
 		req, _pe = pm_ct._fund_pm_request(emp, funded)
 
@@ -191,7 +192,11 @@ class TestPmClearanceReturnFundingAvailabilityV5211(unittest.TestCase):
 			(funded, cl.name),
 		)
 		frappe.db.set_value(
-			"Purchase Invoice", pi_name, "outstanding_amount", funded, update_modified=False
+			"Purchase Invoice",
+			pi_name,
+			"outstanding_amount",
+			funded + reserved,
+			update_modified=False,
 		)
 		self.addCleanup(
 			lambda: frappe.db.set_value(

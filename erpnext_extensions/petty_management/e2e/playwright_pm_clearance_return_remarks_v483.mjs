@@ -55,32 +55,64 @@ async function shot(page, name) {
   return p;
 }
 
+async function visibleActionsButtonPresent(page) {
+  return page.evaluate(() => {
+    const btns = Array.from(document.querySelectorAll(".actions-btn-group button"));
+    return btns.some((el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+  });
+}
+
 async function openActionsMenu(page) {
-  const btn = page.locator(".actions-btn-group .btn-primary").first();
-  await btn.waitFor({ state: "visible", timeout: 90000 });
-  await btn.click();
+  await page.waitForFunction(
+    () => {
+      const btns = Array.from(document.querySelectorAll(".actions-btn-group button"));
+      return btns.some((el) => {
+        const style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden") return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+    },
+    null,
+    { timeout: 90000 }
+  );
+  const opened = await page.evaluate(() => {
+    const btns = Array.from(document.querySelectorAll(".actions-btn-group button"));
+    const visible = btns.find((el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    if (!visible) return false;
+    visible.click();
+    return true;
+  });
+  if (!opened) {
+    throw new Error("Visible Actions button not found");
+  }
   await page.waitForTimeout(300);
 }
 
 async function openActionsMenuIfPresent(page) {
-  const btn = page.locator(".actions-btn-group .btn-primary").first();
-  if (!(await btn.count())) {
+  if (!(await visibleActionsButtonPresent(page))) {
     return false;
   }
-  try {
-    await btn.waitFor({ state: "visible", timeout: 15000 });
-  } catch (_e) {
-    return false;
-  }
-  await btn.click();
-  await page.waitForTimeout(300);
+  await openActionsMenu(page);
   return true;
 }
 
 async function actionMenuLabels(page) {
   return page.evaluate(() =>
     Array.from(
-      document.querySelectorAll(".actions-btn-group .dropdown-menu a.dropdown-item")
+      document.querySelectorAll(
+        ".actions-btn-group .dropdown-menu a, .actions-btn-group .dropdown-menu .dropdown-item, .es-menu .es-menu__item"
+      )
     ).map((a) => (a.textContent || "").trim())
   );
 }

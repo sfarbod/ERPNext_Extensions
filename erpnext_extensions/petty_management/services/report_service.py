@@ -12,29 +12,24 @@ from erpnext_extensions.petty_management.services.allocation_service import (
 )
 from erpnext_extensions.petty_management.services.holder_service import (
 	get_holder_balances,
+	resolve_holder_petty_cash_account,
 )
 
 
 def get_holder_rows(filters=None):
+	"""Holders visible to the current user (permission_query + User Permissions)."""
 	filters = frappe._dict(filters or {})
-	conditions = "1=1"
-	params: dict = {}
+	list_filters: dict = {}
 	if filters.get("company"):
-		conditions += " and company = %(company)s"
-		params["company"] = filters.company
+		list_filters["company"] = filters.company
 	if filters.get("employee"):
-		conditions += " and employee = %(employee)s"
-		params["employee"] = filters.employee
-
-	return frappe.db.sql(
-		f"""
-		select name, employee, employee_name, company, petty_cash_account, max_balance
-		from `tabPM Holder`
-		where {conditions}
-		order by company, employee
-		""",
-		params,
-		as_dict=True,
+		list_filters["employee"] = filters.employee
+	return frappe.get_list(
+		"PM Holder",
+		filters=list_filters,
+		fields=["name", "employee", "employee_name", "company", "petty_cash_account", "max_balance"],
+		order_by="company, employee",
+		limit_page_length=0,
 	)
 
 
@@ -75,10 +70,10 @@ def get_pm_balance_report_data(filters=None):
 			"width": 130,
 		},
 		{
-			"label": _("Total Paid / Funded"),
+			"label": _("Total Paid / PM Funded"),
 			"fieldname": "total_paid_amount",
 			"fieldtype": "Currency",
-			"width": 140,
+			"width": 150,
 		},
 		{
 			"label": _("Total Unpaid"),
@@ -106,10 +101,10 @@ def get_pm_balance_report_data(filters=None):
 			"width": 130,
 		},
 		{
-			"label": _("Active Reservation"),
-			"fieldname": "active_reservation_amount",
+			"label": _("Active Unposted Reservation"),
+			"fieldname": "active_unposted_reservation_amount",
 			"fieldtype": "Currency",
-			"width": 140,
+			"width": 170,
 		},
 		{
 			"label": _("Opening Available"),
@@ -200,10 +195,19 @@ def get_pm_balance_report_data(filters=None):
 	for holder in get_holder_rows(filters):
 		balances = get_holder_balances(holder.name)
 		emp = (holder.employee or "").strip()
-		gl_key = (holder.company or "", holder.petty_cash_account or "", emp)
+		resolved_account = resolve_holder_petty_cash_account(
+			holder=holder.name,
+			petty_cash_account=holder.petty_cash_account,
+			company=holder.company,
+		)
+		gl_key = (holder.company or "", resolved_account or "", emp)
 		if gl_key not in gl_cache:
 			gl_cache[gl_key] = balances.account_gl_balance
-		# Active Reservation = Draft + Pending allocations + Settled-still-reserving.
+		# Active Unposted Reservation = Draft + Pending (not yet submitted settlement JE).
+		# Settled allocations remain in Total Settled and still reserve funding internally.
+		active_unposted = max(
+			0.0, flt(balances.funded_reserved_amount) - flt(balances.settled_reservation_amount)
+		)
 		active_reservation = flt(balances.funded_reserved_amount)
 		data.append(
 			{
@@ -212,7 +216,7 @@ def get_pm_balance_report_data(filters=None):
 				"employee_name": holder.employee_name,
 				"holder": holder.name,
 				"company": holder.company,
-				"petty_cash_account": holder.petty_cash_account,
+				"petty_cash_account": resolved_account or holder.petty_cash_account,
 				"total_requested_amount": balances.total_requested_amount,
 				"total_paid_amount": balances.total_paid_amount,
 				"total_unpaid_amount": balances.total_unpaid_amount,
@@ -221,6 +225,7 @@ def get_pm_balance_report_data(filters=None):
 				"total_settled_amount": balances.settled_amount,
 				"pending_settlement_amount": balances.pending_clearance_amount,
 				"draft_reservation_amount": balances.draft_reservation_amount,
+				"active_unposted_reservation_amount": active_unposted,
 				"active_reservation_amount": active_reservation,
 				"settled_reservation_amount": balances.settled_reservation_amount,
 				"opening_available_amount": balances.opening_available_amount,

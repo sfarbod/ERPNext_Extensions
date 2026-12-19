@@ -4,8 +4,6 @@
 from __future__ import annotations
 
 import frappe
-from frappe.utils.password import update_password
-
 from erpnext_extensions.petty_management.services.holder_service import (
 	get_account_gl_party_reconciliation,
 	get_account_level_gl_balance,
@@ -13,17 +11,17 @@ from erpnext_extensions.petty_management.services.holder_service import (
 	persist_holder_balance_fields,
 )
 from erpnext_extensions.petty_management.services.report_service import get_pm_balance_report_data
+from erpnext_extensions.petty_management.e2e.pm_e2e_auth import get_e2e_administrator_credentials
 from erpnext_extensions.petty_management.tests import test_pm_clearance as tpm
 
 TARGET_HOLDER = "HR-EMP-0023-اسپاد فارمد دارو"
-E2E_ADMIN_PASSWORD = "pm_admin_e2e_v5825"
 
 
 @frappe.whitelist()
 def prepare_party_gl_fixtures() -> dict:
 	frappe.set_user("Administrator")
 	tpm._ensure_company_context()
-	update_password("Administrator", E2E_ADMIN_PASSWORD)
+	admin = get_e2e_administrator_credentials()
 	company = tpm.COMPANY
 	holder = TARGET_HOLDER if frappe.db.exists("PM Holder", TARGET_HOLDER) else None
 	if not holder:
@@ -70,8 +68,8 @@ def prepare_party_gl_fixtures() -> dict:
 	other_report = next((r for r in data if r.get("name") == other_holder), None) if other_holder else None
 
 	return {
-		"password": E2E_ADMIN_PASSWORD,
-		"user": {"email": "Administrator", "password": E2E_ADMIN_PASSWORD},
+		"password": admin["password"],
+		"user": admin,
 		"company": company,
 		"holder": holder,
 		"employee": row.employee,

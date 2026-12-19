@@ -28,6 +28,7 @@ from erpnext_extensions.petty_management.services.request_connections_service im
 from erpnext_extensions.petty_management.tests import test_pm_clearance as tpm
 from erpnext_extensions.petty_management.tests.test_pm_request_cancel_delete import _make_clearance
 from erpnext_extensions.petty_management.tests.test_pm_request_multi_pe import (
+	_close_pm_request,
 	_create_funding_pe,
 	_new_submitted_request,
 	_require_site_ready,
@@ -51,6 +52,7 @@ class TestPmRequestConnectionsV486(unittest.TestCase):
 		pe1 = _create_funding_pe(req, 8_000)
 		pe2 = _create_funding_pe(req, 5_000)
 		_sync_funding_fields(req)
+		_close_pm_request(req, close_reason="Partial Approval")
 		cl = _make_clearance(emp, req, 3_000, submit=True)
 		_sync_funding_fields(req)
 
@@ -132,6 +134,7 @@ class TestPmRequestConnectionsV486(unittest.TestCase):
 		req = _new_submitted_request(emp, 14_000)
 		_create_funding_pe(req, 7_000)
 		_sync_funding_fields(req)
+		_close_pm_request(req, close_reason="Partial Approval")
 		_make_clearance(emp, req, 2_500, submit=True)
 		_sync_funding_fields(req)
 
@@ -157,6 +160,7 @@ class TestPmRequestConnectionsV486(unittest.TestCase):
 		req = _new_submitted_request(emp, 16_000)
 		_create_funding_pe(req, 6_000)
 		_sync_funding_fields(req)
+		_close_pm_request(req, close_reason="Partial Approval")
 		cl = _make_clearance(emp, req, 2_000, submit=True)
 		_sync_funding_fields(req)
 
@@ -183,6 +187,7 @@ class TestPmRequestConnectionsV486(unittest.TestCase):
 		req = _new_submitted_request(emp, 11_000)
 		_create_funding_pe(req, 5_000)
 		_sync_funding_fields(req)
+		_close_pm_request(req, close_reason="Partial Approval")
 
 		version_before = get_pm_request_response_version(req)
 		_make_clearance(emp, req, 1_500, submit=False)
@@ -195,6 +200,7 @@ class TestPmRequestConnectionsV486(unittest.TestCase):
 		req = _new_submitted_request(emp, 13_000)
 		_create_funding_pe(req, 6_500)
 		_sync_funding_fields(req)
+		_close_pm_request(req, close_reason="Partial Approval")
 		cl = _make_clearance(emp, req, 2_000, submit=True)
 		_sync_funding_fields(req)
 

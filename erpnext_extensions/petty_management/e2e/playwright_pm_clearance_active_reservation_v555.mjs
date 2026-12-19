@@ -68,7 +68,7 @@ async function dismissDialogs(page) {
   for (let i = 0; i < 3; i++) {
     const visible = page.locator(".modal-dialog:visible");
     if (!(await visible.count())) break;
-    const primary = visible.locator("button.btn-primary").first();
+    const primary = visible.locator("button.btn-modal-primary, button.btn-primary").first();
     const close = visible.locator(".btn-modal-close, button:has-text('Close')").first();
     if (await primary.isVisible().catch(() => false)) {
       await primary.click().catch(() => null);
@@ -83,10 +83,21 @@ async function dismissDialogs(page) {
 
 /** Click workflow action from Desk Actions dropdown — no frappe.call fallback. */
 async function clickWorkflowAction(page, actionLabel) {
-  await page.waitForFunction(() => {
-    const el = document.querySelector(".actions-btn-group .btn-primary, .actions-btn-group .btn");
-    return !!(el && el.offsetParent !== null);
-  }, { timeout: 120000 });
+  // v16 Actions is button.es-button, not .btn/.btn-primary. waitForFunction options
+  // must be the third argument; otherwise Playwright uses the default 30s timeout.
+  await page.waitForFunction(
+    () => {
+      const btns = Array.from(document.querySelectorAll(".actions-btn-group button"));
+      return btns.some((el) => {
+        const style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden") return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+    },
+    null,
+    { timeout: 120000 }
+  );
   await page.evaluate(async () => {
     if (window.cur_frm?.script_manager?.trigger) {
       try {
@@ -97,43 +108,52 @@ async function clickWorkflowAction(page, actionLabel) {
     }
   });
   await page.waitForTimeout(500);
-  const actionsBtn = page.locator(".actions-btn-group .btn-primary").first();
-  if (await actionsBtn.count()) {
-    await actionsBtn.click();
-  } else {
-    await page
-      .locator(".actions-btn-group .btn")
-      .filter({ hasText: /^Actions$/i })
-      .first()
-      .click();
-  }
+  const opened = await page.evaluate(() => {
+    const btns = Array.from(document.querySelectorAll(".actions-btn-group button"));
+    const visible = btns.find((el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    if (!visible) return false;
+    visible.click();
+    return true;
+  });
+  assert(opened, "Visible Actions button not found");
   await page.waitForTimeout(400);
-  const escaped = actionLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const item = page
-    .locator(".actions-btn-group .dropdown-menu a.dropdown-item")
-    .filter({ hasText: new RegExp(escaped, "i") })
-    .first();
-  await item.waitFor({ state: "visible", timeout: 60000 });
-  const label = (await item.innerText()).trim();
-  assert(new RegExp(escaped, "i").test(label), `unexpected action label: ${label}`);
-  await item.click();
+  const clicked = await page.evaluate((wanted) => {
+    const re = new RegExp(wanted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    const norm = (el) => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+    const items = document.querySelectorAll(
+      ".actions-btn-group .dropdown-menu a, .actions-btn-group .dropdown-menu .dropdown-item, .actions-btn-group .dropdown-menu button, .es-menu .es-menu__item"
+    );
+    for (const el of items) {
+      if (re.test(norm(el))) {
+        el.click();
+        return norm(el);
+      }
+    }
+    return "";
+  }, actionLabel);
+  assert(clicked, `workflow action not found: ${actionLabel}`);
   await page.waitForTimeout(800);
   const modal = page.locator(".modal-dialog:visible");
   if (await modal.count()) {
-    const primary = modal.locator("button.btn-primary").first();
+    const primary = modal.locator("button.btn-modal-primary, button.btn-primary").first();
     if (await primary.isVisible().catch(() => false)) {
       await primary.click().catch(() => null);
     }
   }
   await page.waitForTimeout(2500);
-  await page.waitForFunction(() => !window.cur_frm?.is_loading, { timeout: 120000 });
+  await page.waitForFunction(() => !window.cur_frm?.is_loading, null, { timeout: 120000 });
 }
 
 async function deskSave(page) {
   await dismissDialogs(page);
   await page.getByRole("button", { name: /^Save$/i }).first().click({ timeout: 60000 });
   await page.waitForTimeout(1500);
-  await page.waitForFunction(() => !window.cur_frm?.is_loading, { timeout: 180000 }).catch(() => null);
+  await page.waitForFunction(() => !window.cur_frm?.is_loading, null, { timeout: 180000 }).catch(() => null);
   return page.evaluate(() => {
     const dialogs = Array.from(
       document.querySelectorAll(".msgprint-dialog .modal-body, .modal-dialog .modal-body")
@@ -153,6 +173,7 @@ async function fillNewClearance(page, fx, amount) {
   });
   await page.waitForFunction(
     () => window.cur_frm?.doc?.doctype === "PM Clearance" && !window.cur_frm.is_loading,
+    null,
     { timeout: 180000 }
   );
   await page.evaluate(
@@ -224,17 +245,24 @@ async function deskMenuDelete(page) {
   await menuBtn.waitFor({ state: "visible", timeout: 60000 });
   await menuBtn.click();
   await page.waitForTimeout(500);
-  // Frappe menu items may be <a> or <button class="dropdown-item">
-  const del = page
-    .locator(".menu-btn-group .dropdown-menu .dropdown-item, .menu-btn-group .dropdown-menu a, .menu-btn-group .dropdown-menu button")
-    .filter({ hasText: /Delete/i })
-    .first();
-  await del.waitFor({ state: "visible", timeout: 60000 });
-  await del.click();
+  const deleted = await page.evaluate(() => {
+    const norm = (el) => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+    const items = document.querySelectorAll(
+      ".menu-btn-group .dropdown-menu a, .menu-btn-group .dropdown-menu .dropdown-item, .menu-btn-group .dropdown-menu button, .es-menu .es-menu__item"
+    );
+    for (const el of items) {
+      if (/Delete/i.test(norm(el))) {
+        el.click();
+        return true;
+      }
+    }
+    return false;
+  });
+  assert(deleted, "Draft Delete menu item not found");
   await page.waitForTimeout(500);
   const modal = page.locator(".modal-dialog:visible");
   await modal.waitFor({ timeout: 60000 });
-  await modal.locator("button.btn-primary").first().click();
+  await modal.locator("button.btn-modal-primary, button.btn-primary").first().click();
   await page.waitForTimeout(2500);
   // Confirm navigated away / doc gone
   await page.waitForFunction(
@@ -242,6 +270,7 @@ async function deskMenuDelete(page) {
       const n = window.cur_frm?.doc?.name || "";
       return !n || window.location.pathname.includes("/pm-clearance") && !window.location.pathname.includes(n);
     },
+    null,
     { timeout: 120000 }
   ).catch(() => null);
 }
@@ -322,7 +351,7 @@ async function main() {
     });
     evidence.scenarios.draft_301 = blocked301;
     assert(!blocked301.ok, "B=301 must be blocked");
-    assert(/available|exceed/i.test(String(blocked301.error || "")), blocked301.error);
+    assert(/available|exceed|reserved|allocatable/i.test(String(blocked301.error || "")), blocked301.error);
     const ok300 = prep("try_sibling_alloc", {
       pm_request: draftFx.pm_request,
       employee: draftFx.employee,
@@ -354,7 +383,7 @@ async function main() {
     evidence.scenarios.s3_pending_manager_301 = save301;
     assert(!save301.saved || save301.dirty, "B=301 must not save under Pending Manager");
     assert(
-      /available|exceed|insufficient/i.test(save301.msg || ""),
+      /available|exceed|insufficient|reserved|allocatable/i.test(save301.msg || ""),
       `S3 Pending Manager block msg missing: ${save301.msg}`
     );
     await dismissDialogs(page);
@@ -377,7 +406,7 @@ async function main() {
     evidence.scenarios.s3_pending_finance_301 = save301;
     assert(!save301.saved || save301.dirty, "B=301 must stay blocked under Pending Finance");
     assert(
-      /available|exceed|insufficient/i.test(save301.msg || ""),
+      /available|exceed|insufficient|reserved|allocatable/i.test(save301.msg || ""),
       `S3 Pending Finance block msg missing: ${save301.msg}`
     );
     await dismissDialogs(page);
@@ -448,7 +477,7 @@ async function main() {
     });
     evidence.scenarios.s4_c1 = c1;
     assert(!c1.ok, "S4 C=1 must be blocked — Return must retain A reservation");
-    assert(/available|exceed/i.test(String(c1.error || "")), c1.error);
+    assert(/available|exceed|reserved|allocatable/i.test(String(c1.error || "")), c1.error);
 
     await openClearance(page, s4.clearance_a);
     const canEdit = await page.evaluate(() => {

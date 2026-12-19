@@ -74,7 +74,7 @@ class TestPmBalanceReportRedesignV5825(unittest.TestCase):
 		"total_settled_amount",
 		"pending_settlement_amount",
 		"draft_reservation_amount",
-		"active_reservation_amount",
+		"active_unposted_reservation_amount",
 		"opening_available_amount",
 		"available_for_settlement",
 		"opening_gl_balance",
@@ -169,6 +169,11 @@ class TestPmBalanceReportRedesignV5825(unittest.TestCase):
 			places=2,
 		)
 		self.assertAlmostEqual(flt(r["current_limit_utilization"]), flt(b.available_amount), places=2)
+		self.assertAlmostEqual(
+			flt(r["active_unposted_reservation_amount"]),
+			max(0.0, flt(b.funded_reserved_amount) - flt(b.settled_reservation_amount)),
+			places=2,
+		)
 		self.assertAlmostEqual(flt(r["active_reservation_amount"]), flt(b.funded_reserved_amount), places=2)
 		self.assertAlmostEqual(flt(r["total_settled_amount"]), flt(b.settled_amount), places=2)
 

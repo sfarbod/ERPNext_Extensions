@@ -101,7 +101,7 @@ async function clickWorkflowAction(page, actionLabel, { expectWorkflowTitle = nu
     if (await textarea.isVisible().catch(() => false)) {
       await textarea.fill("v5.5.42 e2e return").catch(() => null);
     }
-    const primary = modal.locator("button.btn-primary").first();
+    const primary = modal.locator("button.btn-modal-primary, button.btn-primary").first();
     if (await primary.isVisible().catch(() => false)) {
       await primary.click().catch(() => null);
       await page.waitForTimeout(1000);
@@ -137,7 +137,7 @@ async function attemptCancel(page) {
       // Confirm modal
       const modal = page.locator(".modal-dialog:visible");
       if (await modal.count()) {
-        const primary = modal.locator("button.btn-primary").first();
+        const primary = modal.locator("button.btn-modal-primary, button.btn-primary").first();
         if (await primary.isVisible().catch(() => false)) {
           await primary.click().catch(() => null);
         }
@@ -207,7 +207,7 @@ async function main() {
     assert(!/BrokenPipeError|Session Stopped/i.test(bodyText), "BrokenPipe/SessionStopped on home");
     evidence.screenshots.a_home = await shot(page, "a_home");
 
-    await login(page, "Administrator", "admin");
+    await login(page, "Administrator", process.env.FRAPPE_E2E_PASSWORD);
     evidence.screenshots.a_desk = await shot(page, "a_desk");
     await page.goto(`${BASE}/app/pm-clearance`, { waitUntil: "domcontentloaded", timeout: 180000 });
     await page.waitForTimeout(2000);
@@ -259,7 +259,7 @@ async function main() {
     const fixC = prep("prepare_draft_pi_cancel_guard_fixture");
     context = await browser.newContext(ctxOpts);
     page = await context.newPage();
-    await login(page, "Administrator", "admin");
+    await login(page, "Administrator", process.env.FRAPPE_E2E_PASSWORD);
     await openDoc(page, "purchase-invoice", fixC.purchase_invoice);
     evidence.screenshots.c_pi = await shot(page, "c_pi_before_cancel");
     const cancelC = await attemptCancel(page);
@@ -283,7 +283,7 @@ async function main() {
     const replaced = prep("replace_pi_on_clearance", { clearance: fixC.pm_clearance });
     context = await browser.newContext(ctxOpts);
     page = await context.newPage();
-    await login(page, "Administrator", "admin");
+    await login(page, "Administrator", process.env.FRAPPE_E2E_PASSWORD);
     await openDoc(page, "purchase-invoice", fixC.purchase_invoice);
     const cancelD = await attemptCancel(page);
     evidence.scenarios.D = {

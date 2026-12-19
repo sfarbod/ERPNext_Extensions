@@ -1,5 +1,5 @@
 /**
- * PM Request Actions visibility — View Payment Entries survives workflow menu refresh.
+ * PM Request Actions visibility — PE table survives workflow menu refresh.
  *
  * Evidence: screenshots + Playwright trace under petty_management/e2e/.
  */
@@ -60,7 +60,7 @@ async function openPmRequest(page, pmRequest) {
     }
   });
   await page
-    .getByRole("button", { name: /View Payment Entries|Create Payment Entry|Close PM Request/i })
+    .getByRole("button", { name: /Create Payment Entry|Close PM Request/i })
     .first()
     .waitFor({ state: "visible", timeout: 90000 })
     .catch(() => null);
@@ -93,9 +93,7 @@ async function assertVisibility(page, { expectView }) {
   if (expectView) {
     await page.waitForFunction(
       () =>
-        Array.from(document.querySelectorAll("a, button, .btn")).some((el) =>
-          /View Payment Entries/i.test((el.textContent || "").trim())
-        ),
+        Boolean(document.querySelector("#pm-request-pe-list table")),
       { timeout: 90000 }
     );
   }
@@ -103,7 +101,10 @@ async function assertVisibility(page, { expectView }) {
   const labels = await collectActionLabels(page);
   const blob = labels.join("\n");
 
-  const hasView = /View Payment Entries/i.test(blob);
+  const hasView = await page.evaluate(() => {
+    const table = document.querySelector("#pm-request-pe-list table");
+    return Boolean(table && table.offsetParent !== null);
+  });
   const hasCreate = /Create Payment Entry/i.test(blob);
 
   // Actions dropdown items explicitly for Reject/Create.
@@ -117,7 +118,6 @@ async function assertVisibility(page, { expectView }) {
 
   const menuHasCreate = menuItems.some((t) => /Create Payment Entry/i.test(t));
   const menuHasReject = menuItems.some((t) => /PM Reject/i.test(t));
-  const menuHasView = menuItems.some((t) => /View Payment Entries/i.test(t));
   // Reject may appear only in the Actions dropdown (workflow).
   const hasReject =
     menuHasReject ||
@@ -125,7 +125,7 @@ async function assertVisibility(page, { expectView }) {
 
   if (expectView && !hasView) {
     throw new Error(
-      `Expected View Payment Entries visible. labels=${JSON.stringify(labels)} menu=${JSON.stringify(menuItems)}`
+      `Expected Payment Entry table visible. labels=${JSON.stringify(labels)} menu=${JSON.stringify(menuItems)}`
     );
   }
   if (hasCreate || menuHasCreate) {
@@ -143,7 +143,6 @@ async function assertVisibility(page, { expectView }) {
     hasView,
     hasCreate: hasCreate || menuHasCreate,
     hasReject,
-    menuHasView,
     labels,
     menuItems,
   };
@@ -190,7 +189,7 @@ async function run() {
     evidence.before = await assertVisibility(page, { expectView: true });
     evidence.screenshots.before_reload = await shot(
       page,
-      "01_before_reload_view_payment_entries"
+      "01_before_reload_pe_table"
     );
 
     await page.reload({ waitUntil: "domcontentloaded" });
@@ -203,16 +202,14 @@ async function run() {
     // Stable wait: button must be present in DOM (custom button, not Actions menu).
     await page.waitForFunction(
       () =>
-        Array.from(document.querySelectorAll("a, button, .btn")).some((el) =>
-          /View Payment Entries/i.test((el.textContent || "").trim())
-        ),
+        Boolean(document.querySelector("#pm-request-pe-list table")),
       { timeout: 90000 }
     );
 
     evidence.after = await assertVisibility(page, { expectView: true });
     evidence.screenshots.after_reload = await shot(
       page,
-      "02_after_reload_view_payment_entries"
+      "02_after_reload_pe_table"
     );
 
     await context.tracing.stop({ path: TRACE });

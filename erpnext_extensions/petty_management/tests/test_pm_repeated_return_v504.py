@@ -87,6 +87,12 @@ class TestPMRepeatedReturnV504(unittest.TestCase):
 		settings.db_set("finance_manager", cls.fin, update_modified=False)
 		settings.db_set("clearance_finance_review_role", REVIEWER_ROLE, update_modified=False)
 
+	def setUp(self):
+		frappe.set_user("Administrator")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
 	def _new_request(self) -> str:
 		emp = pm_ct._make_employee()
 		frappe.db.set_value(
@@ -274,9 +280,16 @@ class TestPMRepeatedReturnV504(unittest.TestCase):
 			pi.insert(ignore_permissions=True)
 		except frappe.ValidationError as exc:
 			raise unittest.SkipTest(f"PI insert unavailable: {exc}") from exc
+		pi.submit()
 		emp = pm_ct._make_employee()
-		frappe.db.set_value("Employee", emp, "expense_approver", self.mgr, update_modified=False)
+		frappe.db.set_value(
+			"Employee",
+			emp,
+			{"expense_approver": self.mgr, "user_id": self.holder},
+			update_modified=False,
+		)
 		pm_ct._make_holder(emp)
+		req, _pe = pm_ct._fund_pm_request(emp, 1_000.0)
 		cl = frappe.new_doc("PM Clearance")
 		cl.company = pm_ct.COMPANY
 		cl.employee = emp
@@ -289,8 +302,10 @@ class TestPMRepeatedReturnV504(unittest.TestCase):
 				"allocated_amount": 1_000.0,
 			},
 		)
-		cl.flags.ignore_mandatory = True
-		cl.flags.ignore_validate = True
+		cl.append(
+			"request_allocations",
+			{"funding_source_type": "PM Request", "pm_request": req, "allocated_amount": 1_000.0},
+		)
 		cl.insert(ignore_permissions=True)
 		frappe.db.set_value(
 			"PM Clearance",

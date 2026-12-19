@@ -34,6 +34,12 @@ WORKSPACE_SHORTCUTS = (
 WORKSPACE_REPORT_LINKS = (
 	("PM Balance Report", "Report", "PM Balance Report", {"icon": "pie-chart", "is_query_report": 1}),
 	("PM Ledger Report", "Report", "PM Ledger Report", {"icon": "book"}),
+	(
+		"PM Historical Manual Exception Report",
+		"Report",
+		"PM Historical Manual Exception Report",
+		{"icon": "search", "is_query_report": 1},
+	),
 	("PM Pending Clearance Report", "Report", "PM Pending Clearance Report", {"icon": "clock"}),
 	("PM Settlement Ledger", "Report", "PM Settlement Ledger", {"icon": "archive"}),
 	(
@@ -69,6 +75,7 @@ SIDEBAR_LINK_ICONS: dict[str, str] = {
 	"Journal Entry": "book-open",
 	"PM Balance Report": "pie-chart",
 	"PM Ledger Report": "book",
+	"PM Historical Manual Exception Report": "search",
 	"PM Pending Clearance Report": "clock",
 	"PM Settlement Ledger": "archive",
 	"PM Request Availability Report": "bar-chart-2",

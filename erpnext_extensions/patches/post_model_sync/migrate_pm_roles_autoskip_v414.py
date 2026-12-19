@@ -88,6 +88,19 @@ DOCTYPE_PERMS = {
 			"amend": 1,
 			"report": 1,
 		},
+		{
+			"role": "Petty Management Clearance Reviewer",
+			"read": 1,
+			"write": 1,
+			"create": 1,
+			"delete": 1,
+			"submit": 1,
+			"report": 1,
+			"export": 1,
+			"print": 1,
+			"email": 1,
+			"share": 1,
+		},
 	],
 	"PM Opening Advance": [
 		{
@@ -152,6 +165,7 @@ REPORT_ROLES = {
 	"PM Opening Advance Availability Report": ("System Manager", "Petty Management Accountant"),
 	"PM Pending Clearance Report": ("System Manager", "Petty Management Accountant"),
 	"PM Ledger Report": ("System Manager", "Petty Management Accountant"),
+	"PM Historical Manual Exception Report": ("System Manager", "Petty Management Accountant"),
 	"PM Settlement Ledger": ("System Manager", "Petty Management Accountant"),
 	"PM Request Availability Report": ("System Manager", "Petty Management Accountant"),
 }
@@ -253,6 +267,9 @@ def _sync_doctype_perms(doctype: str, rows: list[dict]) -> None:
 				""",
 				(doctype, "Petty Management Accountant"),
 			)
+		# When Role Permission Manager created Custom DocPerm, Frappe ignores DocPerm.
+		# Keep managed PM roles aligned without deleting unrelated Custom DocPerm rows.
+		_sync_custom_docperm_managed_roles(doctype, rows)
 
 	frappe.clear_cache(doctype=doctype)
 	try:
@@ -261,6 +278,54 @@ def _sync_doctype_perms(doctype: str, rows: list[dict]) -> None:
 		clear_permissions_cache(doctype)
 	except Exception:
 		pass
+
+
+def _sync_custom_docperm_managed_roles(doctype: str, rows: list[dict]) -> None:
+	"""Upsert managed-role Custom DocPerm rows when a doctype already has Custom DocPerm."""
+	if not frappe.db.exists("DocType", "Custom DocPerm"):
+		return
+	if not frappe.db.exists("Custom DocPerm", {"parent": doctype}):
+		return
+
+	perm_fields = (
+		"read",
+		"write",
+		"create",
+		"delete",
+		"submit",
+		"cancel",
+		"amend",
+		"report",
+		"export",
+		"import",
+		"share",
+		"print",
+		"email",
+		"if_owner",
+		"select",
+	)
+	for row in rows:
+		role = row["role"]
+		values = {field: int(row.get(field) or 0) for field in perm_fields}
+		existing = frappe.db.get_value(
+			"Custom DocPerm",
+			{"parent": doctype, "role": role, "permlevel": int(row.get("permlevel") or 0)},
+			"name",
+		)
+		if existing:
+			frappe.db.set_value("Custom DocPerm", existing, values, update_modified=False)
+			continue
+		frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": doctype,
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				"role": role,
+				"permlevel": int(row.get("permlevel") or 0),
+				**values,
+			}
+		).insert(ignore_permissions=True)
 
 
 def _sync_report_roles() -> None:

@@ -16,6 +16,30 @@ import frappe
 from frappe.utils import cint
 
 
+def on_journal_entry_before_submit(doc, method=None):
+	"""Revalidate linked PM Clearance PI outstanding immediately before JE submit.
+
+	Direct Desk submission of a draft settlement JE must not bypass Clearance
+	Settle gates after invoices were paid or reserved elsewhere.
+	"""
+	names = _clearance_names_for_settlement_je(doc)
+	if not names:
+		return
+	from erpnext_extensions.petty_management.services.purchase_invoice_readiness import (
+		validate_purchase_invoices_for_settlement,
+	)
+
+	for cl_name in names:
+		cl = frappe.get_doc("PM Clearance", cl_name)
+		if cint(cl.docstatus) == 2:
+			frappe.throw(
+				frappe._("Cannot submit settlement Journal Entry for cancelled PM Clearance {0}.").format(
+					cl_name
+				)
+			)
+		validate_purchase_invoices_for_settlement(cl)
+
+
 def on_journal_entry_submit(doc, method=None):
 	"""When a settlement JE is submitted, mark linked PM Clearance as Settled."""
 	from erpnext_extensions.petty_management import petty_audit

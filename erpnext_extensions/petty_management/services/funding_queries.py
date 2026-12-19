@@ -58,6 +58,29 @@ def payment_entry_list_filters_for_pm_request(pm_request: str) -> dict:
 	return filters
 
 
+def _pm_request_funding_account(pm_request: str) -> str:
+	"""Resolved petty cash account for funding PE matching (Holder, then Settings)."""
+	from erpnext_extensions.petty_management.services.holder_service import (
+		get_holder_petty_cash_account,
+		resolve_holder_petty_cash_account,
+	)
+
+	req = frappe.db.get_value(
+		"PM Request",
+		pm_request,
+		["holder", "company", "petty_cash_account"],
+		as_dict=True,
+	)
+	if not req:
+		return ""
+	explicit = (req.petty_cash_account or "").strip()
+	if explicit:
+		return explicit
+	if req.holder:
+		return get_holder_petty_cash_account(req.holder)
+	return resolve_holder_petty_cash_account(company=req.company)
+
+
 def sum_submitted_pe_amount(pm_request: str) -> float:
 	req = frappe.db.get_value(
 		"PM Request",
@@ -66,6 +89,9 @@ def sum_submitted_pe_amount(pm_request: str) -> float:
 		as_dict=True,
 	)
 	if not req:
+		return 0.0
+	paid_to = _pm_request_funding_account(pm_request)
+	if not paid_to:
 		return 0.0
 	meta = frappe.get_meta("Payment Entry")
 	link_parts = ["pe.reference_no = %(pm_request)s"]
@@ -83,12 +109,14 @@ def sum_submitted_pe_amount(pm_request: str) -> float:
 				and pe.company = %(company)s
 				and pe.party_type = 'Employee'
 				and pe.party = %(employee)s
+				and pe.paid_to = %(paid_to)s
 				and ({link_sql})
 			""",
 			{
 				"pm_request": pm_request,
 				"company": req.company,
 				"employee": req.employee,
+				"paid_to": paid_to,
 			},
 		)[0][0]
 	)
@@ -103,6 +131,9 @@ def sum_draft_pe_amount(pm_request: str, exclude_pe: str | None = None) -> float
 	)
 	if not req:
 		return 0.0
+	paid_to = _pm_request_funding_account(pm_request)
+	if not paid_to:
+		return 0.0
 	meta = frappe.get_meta("Payment Entry")
 	link_parts = ["pe.reference_no = %(pm_request)s"]
 	if meta.has_field("custom_pm_request"):
@@ -114,6 +145,7 @@ def sum_draft_pe_amount(pm_request: str, exclude_pe: str | None = None) -> float
 		"pm_request": pm_request,
 		"company": req.company,
 		"employee": req.employee,
+		"paid_to": paid_to,
 	}
 	if exclude_pe:
 		params["exclude_pe"] = exclude_pe
@@ -127,6 +159,7 @@ def sum_draft_pe_amount(pm_request: str, exclude_pe: str | None = None) -> float
 				and pe.company = %(company)s
 				and pe.party_type = 'Employee'
 				and pe.party = %(employee)s
+				and pe.paid_to = %(paid_to)s
 				and ({link_sql})
 				{exclude_sql}
 			""",

@@ -243,12 +243,14 @@ accounting_dimension_doctypes = [
 permission_query_conditions = {
 	"PM Request": "erpnext_extensions.petty_management.permissions.pm_request_permission_query_conditions",
 	"PM Clearance": "erpnext_extensions.petty_management.permissions.pm_clearance_permission_query_conditions",
+	"PM Holder": "erpnext_extensions.petty_management.permissions.pm_holder_permission_query_conditions",
 	"Asset Request": "erpnext_extensions.asset_usage_depreciation.permissions.asset_request_permission_query_conditions",
 }
 
 has_permission = {
 	"PM Request": "erpnext_extensions.petty_management.permissions.has_pm_request_permission",
 	"PM Clearance": "erpnext_extensions.petty_management.permissions.has_pm_clearance_permission",
+	"PM Holder": "erpnext_extensions.petty_management.permissions.has_pm_holder_permission",
 	"Asset Request": "erpnext_extensions.asset_usage_depreciation.permissions.has_asset_request_permission",
 }
 
@@ -386,6 +388,9 @@ doc_events = {
 		"on_update": "erpnext_extensions.petty_management.clearance_hooks.on_pm_clearance_update",
 	},
 	"Journal Entry": {
+		"before_submit": [
+			"erpnext_extensions.petty_management.journal_entry_hooks.on_journal_entry_before_submit",
+		],
 		"on_submit": [
 			"erpnext_extensions.petty_management.journal_entry_hooks.on_journal_entry_submit",
 			"erpnext_extensions.consignment_stock.journal_entry_hooks.on_submit",
@@ -457,6 +462,10 @@ doc_events = {
 		"before_cancel": (
 			"erpnext_extensions.petty_management.services.purchase_invoice_clearance_guard"
 			".before_cancel_purchase_invoice"
+		),
+		"on_trash": (
+			"erpnext_extensions.petty_management.services.purchase_invoice_clearance_guard"
+			".before_trash_purchase_invoice"
 		),
 		"on_cancel": "erpnext_extensions.cheque_management.pdc_invoice_advance_application.on_invoice_cancel",
 	},
@@ -660,6 +669,7 @@ before_request = [
 	"erpnext_extensions.advance_accounts.bootstrap.apply",
 	# AVA-adjusted disposal gross for scrap/sale/regain GL
 	"erpnext_extensions.asset_usage_depreciation.disposal_patch.apply",
+	"erpnext_extensions.petty_management.permissions.deny_pm_e2e_http_methods",
 ]
 # after_request = ["erpnext_extensions.utils.after_request"]
 
