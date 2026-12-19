@@ -91,11 +91,181 @@ async function expandAllSections(page) {
   });
 }
 
+const ADVANCE_JE_WARNING =
+  /Making Journal Entries against advance accounts:.*is not recommended/i;
+
+async function captureVisibleDialog(page) {
+  return page.evaluate(() => {
+    const shown = [...document.querySelectorAll(".modal.show")].filter((el) => {
+      const style = window.getComputedStyle(el);
+      return style.display !== "none" && style.visibility !== "hidden";
+    });
+    if (!shown.length) return null;
+    const dlg = shown[shown.length - 1];
+    const title = (
+      dlg.querySelector(".modal-title")?.textContent ||
+      dlg.querySelector(".modal-header")?.textContent ||
+      ""
+    )
+      .replace(/\s+/g, " ")
+      .trim();
+    const body = (dlg.querySelector(".modal-body")?.textContent || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const buttons = [...dlg.querySelectorAll("button")]
+      .map((b) => (b.getAttribute("aria-label") || b.innerText || b.textContent || "").trim())
+      .filter(Boolean);
+    return {
+      count: shown.length,
+      title,
+      body,
+      buttons,
+      className: dlg.className,
+      isMsgprint:
+        dlg.classList.contains("msgprint-dialog") || Boolean(dlg.querySelector(".msgprint")),
+    };
+  });
+}
+
+async function waitForNoActiveDialog(page, timeout = 30000) {
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll(".modal.show")].every((el) => {
+        const style = window.getComputedStyle(el);
+        return style.display === "none" || style.visibility === "hidden";
+      }),
+    { timeout }
+  );
+}
+
 async function clickPrimaryPrompt(page) {
-  const modal = page.locator(".modal-dialog:visible");
+  const modal = page.locator(".modal.show .modal-dialog, .modal-dialog:visible").first();
   await modal.waitFor({ timeout: 60000 });
-  const primary = modal.locator("button.btn-primary").first();
+  const captured = await captureVisibleDialog(page);
+  if (captured && ADVANCE_JE_WARNING.test(`${captured.title} ${captured.body}`)) {
+    throw new Error(
+      `Expected a confirmation dialog, but the advance-account warning is still open: ${JSON.stringify(captured)}`
+    );
+  }
+  const primary = modal.locator("button.btn-modal-primary, button.btn-primary").first();
   await primary.click();
+  await page.waitForFunction(
+    (patternSource) => {
+      const shown = [...document.querySelectorAll(".modal.show")].filter((el) => {
+        const style = window.getComputedStyle(el);
+        return style.display !== "none" && style.visibility !== "hidden";
+      });
+      if (!shown.length) return true;
+      const text = shown.map((el) => el.textContent || "").join("\n");
+      return new RegExp(patternSource, "i").test(text);
+    },
+    ADVANCE_JE_WARNING.source,
+    { timeout: 60000 }
+  );
+}
+
+async function pageExpectsAdvanceJournalWarning(page) {
+  return page.evaluate(async () => {
+    const frm = window.cur_frm;
+    if (!frm?.doc) return false;
+    if (frm.doc.doctype === "PM Clearance") {
+      return (frm.doc.details || []).some(
+        (row) => row.settlement_type === "Supplier Advance" || Boolean(row.purchase_order)
+      );
+    }
+    if (frm.doc.doctype !== "Journal Entry") return false;
+    const accounts = (frm.doc.accounts || []).map((row) => row.account).filter(Boolean);
+    if (!accounts.length || !frm.doc.company) return false;
+    const companyVals = await frappe.db.get_value("Company", frm.doc.company, [
+      "default_advance_paid_account",
+      "default_advance_received_account",
+    ]);
+    const defaults = [
+      companyVals?.message?.default_advance_paid_account,
+      companyVals?.message?.default_advance_received_account,
+    ].filter(Boolean);
+    if (accounts.some((account) => defaults.includes(account))) return true;
+    const classified = await frappe.db.get_list("Account", {
+      filters: {
+        company: frm.doc.company,
+        name: ["in", accounts],
+        advance_account_type: ["in", ["Advance Paid", "Advance Received"]],
+      },
+      fields: ["name"],
+      limit: 20,
+    });
+    return Array.isArray(classified) && classified.length > 0;
+  });
+}
+
+async function closeVisibleDialog(page) {
+  const closeBtn = page.locator(".modal.show .btn-modal-close").last();
+  await closeBtn.click();
+  await waitForNoActiveDialog(page, 15000);
+}
+
+async function acknowledgeExpectedAdvanceJournalWarning(page) {
+  await page.waitForFunction(() => !window.cur_frm?.is_loading, { timeout: 60000 });
+  const expectsWarning = await pageExpectsAdvanceJournalWarning(page);
+
+  if (expectsWarning) {
+    try {
+      await page.waitForFunction(
+        (patternSource) => {
+          if (window.cur_frm?.is_loading) return false;
+          const shown = [...document.querySelectorAll(".modal.show")].filter((el) => {
+            const style = window.getComputedStyle(el);
+            return style.display !== "none" && style.visibility !== "hidden";
+          });
+          const text = shown.map((el) => el.textContent || "").join("\n");
+          return new RegExp(patternSource, "i").test(text);
+        },
+        ADVANCE_JE_WARNING.source,
+        { timeout: 30000 }
+      );
+    } catch (err) {
+      const unexpected = await captureVisibleDialog(page);
+      if (unexpected && !ADVANCE_JE_WARNING.test(`${unexpected.title} ${unexpected.body}`)) {
+        throw new Error(
+          `Unexpected dialog after Journal Entry settle/submit: ${JSON.stringify(unexpected)}`
+        );
+      }
+      if (!unexpected) return false;
+      throw new Error(
+        `Expected advance-account warning did not appear: ${JSON.stringify(unexpected || String(err))}`
+      );
+    }
+  } else {
+    const dlg = await captureVisibleDialog(page);
+    if (!dlg) return false;
+    if (!ADVANCE_JE_WARNING.test(`${dlg.title} ${dlg.body}`)) {
+      throw new Error(
+        `Unexpected dialog after Journal Entry settle/submit: ${JSON.stringify(dlg)}`
+      );
+    }
+  }
+
+  const dlg = await captureVisibleDialog(page);
+  if (!dlg) {
+    if (expectsWarning) {
+      throw new Error("Expected advance-account warning disappeared before it could be acknowledged.");
+    }
+    return false;
+  }
+  if (!ADVANCE_JE_WARNING.test(`${dlg.title} ${dlg.body}`)) {
+    throw new Error(
+      `Unexpected dialog after Journal Entry settle/submit: ${JSON.stringify(dlg)}`
+    );
+  }
+
+  await closeVisibleDialog(page);
+  const remaining = await captureVisibleDialog(page);
+  if (remaining) {
+    throw new Error(
+      `Advance-account warning remained open after close: ${JSON.stringify(remaining)}`
+    );
+  }
+  return true;
 }
 
 async function openNewClearance(page) {
@@ -539,6 +709,7 @@ async function approveClearanceForSettlement(page) {
 }
 
 async function cancelForm(page) {
+  await dismissAdvanceWarningIfPresent(page);
   // Prefer the header Cancel button (Frappe v15+)
   try {
     await page
@@ -565,10 +736,18 @@ async function cancelForm(page) {
 }
 
 async function previewSettlement(page) {
+  await waitForNoActiveDialog(page);
   await page.getByRole("button", { name: /Preview Settlement Entry/i }).click();
-  const modal = page.locator(".modal-dialog:visible");
+  const modal = page.locator(".modal.show .modal-dialog, .modal-dialog:visible").first();
   await modal.waitFor({ timeout: 120000 });
-  await page.keyboard.press("Escape");
+  const dlg = await captureVisibleDialog(page);
+  if (!dlg || !/Settlement Journal Entry Preview/i.test(`${dlg.title} ${dlg.body}`)) {
+    throw new Error(
+      `Expected Settlement Journal Entry Preview dialog: ${JSON.stringify(dlg)}`
+    );
+  }
+  await page.locator(".modal.show .btn-modal-close").last().click();
+  await waitForNoActiveDialog(page, 15000);
 }
 
 async function settlePettyCash(page) {
@@ -599,6 +778,7 @@ async function settlePettyCash(page) {
       `journal_entry not set after settle: ${JSON.stringify(result)}`
     );
   }
+  await dismissAdvanceWarningIfPresent(page);
   return je;
 }
 
@@ -616,14 +796,31 @@ async function openLinkedJE(page, jeName) {
 }
 
 async function submitJE(page) {
+  await dismissAdvanceWarningIfPresent(page);
   await page.getByRole("button", { name: /^Submit$/i }).click();
   await clickPrimaryPrompt(page);
   await page.waitForFunction(() => window.cur_frm?.doc?.docstatus === 1, {
     timeout: 180000,
   });
+  await acknowledgeExpectedAdvanceJournalWarning(page);
+  const submitted = await page.evaluate(() => window.cur_frm?.doc?.docstatus === 1);
+  if (!submitted) {
+    throw new Error("Journal Entry was not submitted after confirming Submit.");
+  }
+}
+
+async function dismissAdvanceWarningIfPresent(page) {
+  const dlg = await captureVisibleDialog(page);
+  if (!dlg) return false;
+  if (!ADVANCE_JE_WARNING.test(`${dlg.title} ${dlg.body}`)) {
+    throw new Error(`Unexpected dialog still open: ${JSON.stringify(dlg)}`);
+  }
+  await closeVisibleDialog(page);
+  return true;
 }
 
 async function cancelJE(page) {
+  await acknowledgeExpectedAdvanceJournalWarning(page);
   try {
     await page
       .getByRole("button", { name: /^Cancel$/i })
@@ -708,7 +905,7 @@ async function run() {
     await login(
       page,
       process.env.FRAPPE_E2E_USER || "Administrator",
-      process.env.FRAPPE_E2E_PASSWORD || "admin"
+      process.env.FRAPPE_E2E_PASSWORD
     );
 
     // ---------- Purchase Invoice flow ----------
@@ -747,6 +944,14 @@ async function run() {
       "03_pi_dropdown_selected"
     );
     await waitDetailRowPiStamped(page, prep.purchase_invoice);
+    await page.evaluate(async (piBill) => {
+      const grid = window.cur_frm.fields_dict.details.grid;
+      const grow = grid.grid_rows[grid.grid_rows.length - 1];
+      const billNo =
+        (piBill || "").trim() ||
+        `E2E-SETTLE-${Date.now()}`;
+      await frappe.model.set_value(grow.doc.doctype, grow.doc.name, "bill_no", billNo);
+    }, prep.purchase_invoice_bill_no || "");
 
     const detailRow = await lastChildRowDoc(page, "details");
     results.push({
@@ -899,6 +1104,18 @@ async function run() {
       { account: prep.supplier_advance_account, amt: 5000 }
     );
     await page.waitForTimeout(500);
+    await page.evaluate(async () => {
+      const grid = window.cur_frm.fields_dict.details.grid;
+      const grow = grid.grid_rows[grid.grid_rows.length - 1];
+      if (!(grow.doc.bill_no || "").trim()) {
+        await frappe.model.set_value(
+          grow.doc.doctype,
+          grow.doc.name,
+          "bill_no",
+          `E2E-SETTLE-PO-${Date.now()}`
+        );
+      }
+    });
     const poRow = await lastChildRowDoc(page, "details");
     await shot(page, "16_po_line_filled");
 

@@ -294,12 +294,19 @@ def on_cancel_clearance(doc: Document) -> None:
 	)
 
 	sync_clearance_lifecycle(doc, persist=True)
+	from erpnext_extensions.petty_management.services.clearance_action_policy import (
+		ensure_workflow_state_record,
+	)
+
+	cancelled_ws = ensure_workflow_state_record(LIFECYCLE_CANCELLED) or LIFECYCLE_CANCELLED
 	frappe.db.set_value(
 		"PM Clearance",
 		doc.name,
-		{"status": LIFECYCLE_CANCELLED},
+		{"status": LIFECYCLE_CANCELLED, "workflow_state": cancelled_ws},
 		update_modified=False,
 	)
+	doc.status = LIFECYCLE_CANCELLED
+	doc.workflow_state = cancelled_ws
 	for row_name in frappe.get_all(
 		"PM Clearance Detail",
 		filters={"parent": doc.name, "parenttype": "PM Clearance"},

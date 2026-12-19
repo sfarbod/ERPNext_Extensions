@@ -53,6 +53,17 @@ def pm_holder_query(doctype, txt, searchfield, start, page_len, filters):
 	if filters.get("is_blocked") is not None:
 		conditions.append("IFNULL(h.is_blocked, 0) = %(is_blocked)s")
 		params["is_blocked"] = cint(filters.get("is_blocked"))
+	from erpnext_extensions.petty_management.permissions import (
+		_is_pm_visibility_unrestricted,
+		_user_employee,
+	)
+
+	if not _is_pm_visibility_unrestricted():
+		emp = _user_employee()
+		if not emp:
+			return []
+		conditions.append("h.employee = %(session_employee)s")
+		params["session_employee"] = emp
 
 	where = " AND ".join(conditions)
 	rows = frappe.db.sql(

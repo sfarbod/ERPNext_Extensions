@@ -39,6 +39,14 @@ class PMRequest(Document):
 	def validate(self):
 		validate_request(self)
 
+	def _validate_links(self):
+		from erpnext_extensions.petty_management.services.draft_approval_guards import (
+			assert_pending_not_editable_before_link_check,
+		)
+
+		assert_pending_not_editable_before_link_check(self)
+		return super()._validate_links()
+
 	def before_validate(self):
 		from erpnext_extensions.petty_management.services.draft_approval_guards import (
 			assert_pending_not_editable,

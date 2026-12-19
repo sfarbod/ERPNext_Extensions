@@ -234,7 +234,7 @@ class TestPMDraftApprovalV472(unittest.TestCase):
 		req = self._make_draft_request()
 		out = apply_pm_workflow(req, "PM Submit for Approval")
 		out.reload()
-		out.close_reason_detail = "should not save while pending"
+		out.transaction_date = frappe.utils.add_days(out.transaction_date, 1)
 		# Ordinary Desk save (no ignore_permissions) must be blocked
 		with self.assertRaises(frappe.ValidationError):
 			out.save()

@@ -171,18 +171,26 @@ def prepare_v483_fixtures():
 	_ensure_user(REVIEWER, [review_role, *_desk_roles()])
 
 	emp, req = _funded_employee(HOLDER, MANAGER)
-	pi = tpm._make_pi_outstanding(1_000)
-	pi.insert(ignore_permissions=True)
-	pi.submit()
-	alloc = flt(pi.outstanding_amount or pi.grand_total or 1000)
 
-	pending_mgr = _new_clearance(emp, req, pi.name, alloc)
+	def _submitted_pi():
+		pi = tpm._make_pi_outstanding(1_000)
+		pi.insert(ignore_permissions=True)
+		pi.submit()
+		return pi
+
+	pi_mgr = _submitted_pi()
+	alloc_mgr = flt(pi_mgr.outstanding_amount or pi_mgr.grand_total or 1000)
+	pending_mgr = _new_clearance(emp, req, pi_mgr.name, alloc_mgr)
 	_advance_to_pending_manager(pending_mgr, MANAGER)
 
-	pending_fin = _new_clearance(emp, req, pi.name, alloc)
+	pi_fin = _submitted_pi()
+	alloc_fin = flt(pi_fin.outstanding_amount or pi_fin.grand_total or 1000)
+	pending_fin = _new_clearance(emp, req, pi_fin.name, alloc_fin)
 	_advance_to_pending_finance(pending_fin, MANAGER)
 
-	approved = _new_clearance(emp, req, pi.name, alloc)
+	pi_approved = _submitted_pi()
+	alloc_approved = flt(pi_approved.outstanding_amount or pi_approved.grand_total or 1000)
+	approved = _new_clearance(emp, req, pi_approved.name, alloc_approved)
 	_advance_to_approved(approved, MANAGER, REVIEWER)
 
 	remark_marker = f"v483-remark-{pending_fin[-8:]}"

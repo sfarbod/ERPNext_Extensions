@@ -44,12 +44,38 @@ async function shot(page, name) {
   return p;
 }
 
+function paymentEntryFormState(name) {
+  const frm = window.cur_frm;
+  const list = Array.isArray(frm?.ignore_doctypes_on_cancel_all)
+    ? frm.ignore_doctypes_on_cancel_all.slice()
+    : [];
+  return {
+    matches:
+      frm?.doc?.doctype === "Payment Entry" && frm.doc.name === name,
+    doctype: frm?.doc?.doctype || null,
+    name: frm?.doc?.name || null,
+    is_onload: frm?.cscript?.is_onload,
+    ignoreList: list,
+  };
+}
+
 async function waitPeForm(page, peName) {
+  // v16 Form has no is_loading flag. cur_frm is assigned at the start of
+  // refresh, before script_manager.trigger("refresh") finishes. ERPNext
+  // Payment Entry onload replaces ignore_doctypes_on_cancel_all; the app
+  // refresh hook then appends "PM Request". Wait for that hook on this PE.
   await page.waitForFunction(
-    (name) =>
-      window.cur_frm?.doc?.doctype === "Payment Entry" &&
-      window.cur_frm.doc.name === name &&
-      !window.cur_frm.is_loading,
+    (name) => {
+      const frm = window.cur_frm;
+      const list = frm?.ignore_doctypes_on_cancel_all;
+      return (
+        frm?.doc?.doctype === "Payment Entry" &&
+        frm.doc.name === name &&
+        frm.cscript?.is_onload === false &&
+        Array.isArray(list) &&
+        list.includes("PM Request")
+      );
+    },
     peName,
     { timeout: 180000 }
   );
@@ -84,7 +110,7 @@ async function confirmSimpleCancel(page) {
   if (/PM Request/i.test(body) && /do not have permissions/i.test(body)) {
     throw new Error(`Cancel dialog still requires PM Request: ${body.slice(0, 500)}`);
   }
-  const primary = modal.locator("button.btn-primary").first();
+  const primary = modal.locator("button.btn-modal-primary, button.btn-primary").first();
   await primary.click();
 }
 
@@ -115,7 +141,7 @@ async function main() {
     await login(
       page,
       process.env.FRAPPE_E2E_USER || "Administrator",
-      process.env.FRAPPE_E2E_PASSWORD || "admin"
+      process.env.FRAPPE_E2E_PASSWORD
     );
 
     await page.goto(
@@ -125,22 +151,35 @@ async function main() {
     await waitPeForm(page, peName);
     evidence.screenshots.open = await shot(page, "01_pe_submitted");
 
-    const ignoreList = await page.evaluate(() => {
-      const list = window.cur_frm?.ignore_doctypes_on_cancel_all || [];
-      return Array.isArray(list) ? list.slice() : [];
-    });
+    const formState = await page.evaluate(paymentEntryFormState, peName);
+    const ignoreList = formState.ignoreList;
     results.push({
       test: "desk_ignore_includes_pm_request",
-      pass: ignoreList.includes("PM Request"),
-      evidence: { ignoreList },
+      pass: formState.matches && ignoreList.includes("PM Request"),
+      evidence: formState,
     });
     results.push({
       test: "desk_ignore_keeps_erpnext_doctypes",
       pass:
+        formState.matches &&
         ignoreList.includes("Sales Invoice") &&
         ignoreList.includes("Purchase Invoice") &&
         ignoreList.includes("Journal Entry"),
-      evidence: { ignoreList },
+      evidence: formState,
+    });
+
+    const cancelAllControls = page.getByRole("button", { name: /Cancel All/i });
+    const cancelAllVisible = [];
+    const cancelAllCount = await cancelAllControls.count();
+    for (let i = 0; i < cancelAllCount; i += 1) {
+      if (await cancelAllControls.nth(i).isVisible()) {
+        cancelAllVisible.push(i);
+      }
+    }
+    results.push({
+      test: "cancel_all_unavailable",
+      pass: cancelAllVisible.length === 0,
+      evidence: { cancelAllCount, cancelAllVisible },
     });
 
     await clickCancel(page);

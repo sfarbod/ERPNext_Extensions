@@ -1,7 +1,6 @@
 {
- "app": "erpnext_extensions",
  "charts": [],
- "content": "[{\"id\":\"pm_ws_hdr\",\"type\":\"paragraph\",\"data\":{\"text\":\"<b>Petty Management</b> \\u2014 funding, clearance, and reporting.\",\"col\":12}},{\"id\":\"pm_ws_setup\",\"type\":\"card\",\"data\":{\"card_name\":\"Setup\",\"col\":4}},{\"id\":\"pm_ws_txn\",\"type\":\"card\",\"data\":{\"card_name\":\"Transactions\",\"col\":4}},{\"id\":\"pm_ws_rpt\",\"type\":\"card\",\"data\":{\"card_name\":\"Reports\",\"col\":4}}]",
+ "content": "[{\"id\": \"pm_ws_hdr\", \"type\": \"paragraph\", \"data\": {\"text\": \"\\u003cb\\u003ePetty Management\\u003c/b\\u003e \\u2014 funding, clearance, and reporting.\", \"col\": 12}}, {\"id\": \"pm_ws_setup\", \"type\": \"card\", \"data\": {\"card_name\": \"Setup\", \"col\": 4}}, {\"id\": \"pm_ws_txn\", \"type\": \"card\", \"data\": {\"card_name\": \"Transactions\", \"col\": 4}}, {\"id\": \"pm_ws_rpt\", \"type\": \"card\", \"data\": {\"card_name\": \"Reports\", \"col\": 4}}]",
  "creation": "2026-05-18 00:40:26.395000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -158,6 +157,17 @@
   },
   {
    "hidden": 0,
+   "icon": "search",
+   "is_query_report": 1,
+   "label": "PM Historical Manual Exception Report",
+   "link_count": 0,
+   "link_to": "PM Historical Manual Exception Report",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
    "icon": "clock",
    "is_query_report": 0,
    "label": "PM Pending Clearance Report",
@@ -203,7 +213,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-06-13 11:13:16.529339",
+ "modified": "2026-12-19 15:52:27.606639",
  "modified_by": "Administrator",
  "module": "Petty Management",
  "name": "Petty Management",
@@ -213,7 +223,27 @@
  "quick_lists": [],
  "roles": [],
  "sequence_id": 90.0,
- "shortcuts": [],
+ "shortcuts": [
+  {
+   "doc_view": "List",
+   "label": "PM Opening Advance",
+   "link_to": "PM Opening Advance",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "PM Clearance",
+   "link_to": "PM Clearance",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "PM Request",
+   "link_to": "PM Request",
+   "type": "DocType"
+  }
+ ],
+ "standard": 1,
  "title": "Petty Management",
  "type": "Workspace"
 }

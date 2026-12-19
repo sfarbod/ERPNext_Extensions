@@ -17,6 +17,9 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
+from erpnext_extensions.petty_management.services.clearance_reservation import (
+	clearance_reserves_pm_request_balance_sql,
+)
 from erpnext_extensions.petty_management.services.constants import EPSILON, SETTLEMENT_PI
 
 PI_STATUS_DRAFT = "Draft"
@@ -47,6 +50,71 @@ def _draft_ceiling(pi: dict[str, Any] | Document) -> float:
 	if isinstance(pi, dict):
 		return flt(pi.get("grand_total") or pi.get("rounded_total") or 0)
 	return flt(getattr(pi, "grand_total", None) or getattr(pi, "rounded_total", None) or 0)
+
+
+def get_unposted_pi_allocation_amount(
+	purchase_invoice: str, *, exclude_clearance: str | None = None
+) -> float:
+	"""Sum PI allocations on other active clearances whose settlement JE is not submitted.
+
+	Posted settlements already reduce live PI outstanding, so they are excluded here
+	to avoid double-counting. Draft/Pending/Approved/Pending-JE reservations still
+	consume allocatable outstanding.
+	"""
+	pi = (purchase_invoice or "").strip()
+	if not pi or not frappe.db.has_table("PM Clearance Detail"):
+		return 0.0
+	active = clearance_reserves_pm_request_balance_sql("p")
+	excl_sql = ""
+	params: list = [pi, SETTLEMENT_PI, SETTLEMENT_PI]
+	# Naming series can reuse a deleted PI name. Ignore clearance rows that
+	# belong to a previous document that used the same name.
+	pi_creation = frappe.db.get_value("Purchase Invoice", pi, "creation")
+	creation_sql = ""
+	if pi_creation:
+		creation_sql = " AND d.creation >= %s "
+		params.append(pi_creation)
+	exclude = (exclude_clearance or "").strip()
+	if exclude:
+		excl_sql = " AND p.name != %s "
+		params.append(exclude)
+	return flt(
+		frappe.db.sql(
+			f"""
+			select coalesce(sum(d.allocated_amount), 0)
+			from `tabPM Clearance Detail` d
+			inner join `tabPM Clearance` p
+				on p.name = d.parent and d.parenttype = 'PM Clearance'
+			left join `tabJournal Entry` je on je.name = p.journal_entry
+			where d.purchase_invoice = %s
+				and ifnull(d.settlement_type, %s) = %s
+				and {active}
+				and (
+					ifnull(p.journal_entry, '') = ''
+					or ifnull(je.docstatus, 0) != 1
+				)
+				{creation_sql}
+				{excl_sql}
+			""",
+			tuple(params),
+		)[0][0]
+	)
+
+
+def get_pi_allocatable_amount(
+	pi: dict[str, Any] | Document, *, exclude_clearance: str | None = None
+) -> float:
+	"""Live ceiling minus unposted allocations on other active clearances."""
+	if isinstance(pi, dict):
+		ds = cint(pi.get("docstatus"))
+		name = (pi.get("name") or "").strip()
+		ceiling = _draft_ceiling(pi) if ds == 0 else flt(pi.get("outstanding_amount"))
+	else:
+		ds = cint(getattr(pi, "docstatus", 0))
+		name = (getattr(pi, "name", None) or "").strip()
+		ceiling = _draft_ceiling(pi) if ds == 0 else flt(getattr(pi, "outstanding_amount", 0))
+	reserved = get_unposted_pi_allocation_amount(name, exclude_clearance=exclude_clearance)
+	return max(0.0, flt(ceiling) - flt(reserved))
 
 
 def _load_pi_row(pi_name: str) -> dict[str, Any]:
@@ -128,6 +196,12 @@ def get_purchase_invoice_readiness(doc: Document | str) -> dict[str, Any]:
 			if flt(row.allocated_amount) > flt(pi.outstanding_amount) + EPSILON:
 				entry["issues"].append("over_allocated")
 				blocking_other.append(entry)
+			allocatable = get_pi_allocatable_amount(pi, exclude_clearance=getattr(doc, "name", None))
+			entry["allocatable_amount"] = allocatable
+			if flt(row.allocated_amount) > allocatable + EPSILON:
+				entry["issues"].append("reserved_elsewhere")
+				if entry not in blocking_other:
+					blocking_other.append(entry)
 		lines.append(entry)
 
 	ready = all(not (e.get("issues") or []) for e in lines)
@@ -173,6 +247,13 @@ def _format_finance_block_message(
 						"Cannot complete Finance Approval: allocated amount on {0} exceeds "
 						"Purchase Invoice outstanding ({1})."
 					).format(pi, e.get("outstanding_amount"))
+				)
+			if "reserved_elsewhere" in issues:
+				parts.append(
+					_(
+						"Cannot settle Purchase Invoice {0}: allocated amount exceeds remaining "
+						"outstanding after other active PM Clearances ({1})."
+					).format(pi, e.get("allocatable_amount"))
 				)
 			if "supplier_drift" in issues:
 				parts.append(
@@ -269,6 +350,16 @@ def validate_purchase_invoices_for_prepare(doc: Document) -> None:
 						"Row {0}: allocated amount cannot exceed Draft Purchase Invoice grand total ({1})."
 					).format(row.idx, ceiling)
 				)
+			if not skip_over_alloc:
+				allocatable = get_pi_allocatable_amount(pi, exclude_clearance=getattr(doc, "name", None))
+				if flt(row.allocated_amount) > allocatable + EPSILON:
+					frappe.throw(
+						_(
+							"Row {0}: Purchase Invoice {1} is already reserved by another PM Clearance. "
+							"Remaining allocatable amount is {2}."
+						).format(row.idx, row.purchase_invoice, allocatable),
+						title=_("Purchase Invoice already reserved"),
+					)
 		else:
 			outstanding = flt(pi.outstanding_amount)
 			# Always stamp live outstanding for UI / subsequent gates.
@@ -290,6 +381,15 @@ def validate_purchase_invoices_for_prepare(doc: Document) -> None:
 						row.idx, outstanding
 					)
 				)
+			allocatable = get_pi_allocatable_amount(pi, exclude_clearance=getattr(doc, "name", None))
+			if flt(row.allocated_amount) > allocatable + EPSILON:
+				frappe.throw(
+					_(
+						"Row {0}: Purchase Invoice {1} is already reserved by another PM Clearance. "
+						"Remaining allocatable amount is {2}."
+					).format(row.idx, row.purchase_invoice, allocatable),
+					title=_("Purchase Invoice already reserved"),
+				)
 
 
 def _refresh_snapshot_without_changing_allocated(doc: Document) -> None:
@@ -305,6 +405,11 @@ def _refresh_snapshot_without_changing_allocated(doc: Document) -> None:
 
 def validate_purchase_invoices_for_finance_approval(doc: Document) -> None:
 	"""Hard gate for Finance Approve: all PIs submitted; drift / over-allocation blocked."""
+	from erpnext_extensions.petty_management.services.purchase_invoice_clearance_guard import (
+		lock_purchase_invoices_for_settlement,
+	)
+
+	lock_purchase_invoices_for_settlement(doc)
 	readiness = get_purchase_invoice_readiness(doc)
 	if readiness["ready"]:
 		_refresh_snapshot_without_changing_allocated(doc)
@@ -317,6 +422,11 @@ def validate_purchase_invoices_for_finance_approval(doc: Document) -> None:
 
 def validate_purchase_invoices_for_settlement(doc: Document) -> None:
 	"""Independent Settle / JE / Preview hard gate (same readiness rules as Finance)."""
+	from erpnext_extensions.petty_management.services.purchase_invoice_clearance_guard import (
+		lock_purchase_invoices_for_settlement,
+	)
+
+	lock_purchase_invoices_for_settlement(doc)
 	readiness = get_purchase_invoice_readiness(doc)
 	if readiness["ready"]:
 		_refresh_snapshot_without_changing_allocated(doc)

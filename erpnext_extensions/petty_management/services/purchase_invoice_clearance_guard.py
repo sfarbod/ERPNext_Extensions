@@ -157,6 +157,23 @@ def before_cancel_purchase_invoice(doc: Document, method: str | None = None) -> 
 		)
 
 
+def lock_purchase_invoices_for_settlement(doc: Document) -> None:
+	"""Serialize PI outstanding revalidation against concurrent settlement / payment.
+
+	Named locks plus ``SELECT … FOR UPDATE`` keep two Journal Entry submissions from
+	both observing the same live outstanding before either posts.
+	"""
+	pi_names = _iter_pi_names_from_clearance(doc)
+	if not pi_names:
+		return
+	_acquire_pi_named_locks(pi_names)
+	for pi in sorted(pi_names):
+		frappe.db.sql(
+			"select name, docstatus, outstanding_amount from `tabPurchase Invoice` where name = %s for update",
+			(pi,),
+		)
+
+
 def assert_linked_purchase_invoices_cancellable_state(doc: Document) -> None:
 	"""During Clearance validate: lock PIs and refuse cancelled links (except Return).
 
@@ -245,3 +262,46 @@ def report_legacy_cancelled_pi_on_clearances() -> list[dict]:
 			}
 		)
 	return out
+
+
+def before_trash_purchase_invoice(doc: Document, method: str | None = None) -> None:
+	"""Block PI delete while any PM Clearance Detail still stores this invoice name.
+
+	Frappe naming series can reuse the latest deleted Purchase Invoice name.
+	Leaving historical clearance rows on that name would attach them to a new invoice.
+	"""
+	pi_name = (getattr(doc, "name", None) or "").strip()
+	if not pi_name or not frappe.db.has_table("PM Clearance Detail"):
+		return
+	linked = [
+		row[0]
+		for row in frappe.db.sql(
+			"""
+			select distinct d.parent
+			from `tabPM Clearance Detail` d
+			where d.purchase_invoice = %s
+				and d.parenttype = 'PM Clearance'
+			order by d.parent
+			limit 5
+			""",
+			(pi_name,),
+		)
+	]
+	if not linked:
+		return
+	visible = [name for name in linked if frappe.has_permission("PM Clearance", "read", doc=name)]
+	if not visible:
+		frappe.throw(
+			_(
+				"Cannot delete Purchase Invoice {0}. It is referenced by one or more "
+				"PM Clearances you cannot access."
+			).format(pi_name),
+			title=_("Purchase Invoice Linked to PM Clearance"),
+		)
+	names = ", ".join(visible)
+	frappe.throw(
+		_(
+			"Cannot delete Purchase Invoice {0}. It is referenced by PM Clearance: {1}."
+		).format(pi_name, names),
+		title=_("Purchase Invoice Linked to PM Clearance"),
+	)

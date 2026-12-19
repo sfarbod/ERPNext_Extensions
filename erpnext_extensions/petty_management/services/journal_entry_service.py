@@ -148,6 +148,12 @@ def settle_petty_cash(pm_clearance: str) -> dict[str, str]:
 	if not frappe.has_permission("PM Clearance", "read", doc=doc):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	doc.check_permission("write")
+	if not frappe.has_permission("Journal Entry", "create"):
+		frappe.throw(_("Not permitted to create Journal Entry"), frappe.PermissionError)
+	settings_preview = get_pm_settings()
+	if settings_preview and settings_preview.auto_submit_journal_entry:
+		if not frappe.has_permission("Journal Entry", "submit"):
+			frappe.throw(_("Not permitted to submit Journal Entry"), frappe.PermissionError)
 	if doc.docstatus != 1:
 		frappe.throw(_("Please submit PM Clearance before settling."), title=_("Submit required"))
 	if (getattr(doc, "status", None) or "").strip() in ("Rejected", "Cancelled"):

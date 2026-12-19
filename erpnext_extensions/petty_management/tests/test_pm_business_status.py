@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import unittest
+
 import frappe
-from frappe.tests.utils import FrappeTestCase
 
 from erpnext_extensions.petty_management.services.business_status_service import (
 	CLR_APPROVED,
@@ -20,7 +21,7 @@ from erpnext_extensions.petty_management.services.business_status_service import
 from erpnext_extensions.petty_management.services.workflow_utils import resolve_workflow_state_link
 
 
-class TestPMBusinessStatus(FrappeTestCase):
+class TestPMBusinessStatus(unittest.TestCase):
 	def test_request_pending_and_waiting(self):
 		doc = frappe._dict(
 			docstatus=1,

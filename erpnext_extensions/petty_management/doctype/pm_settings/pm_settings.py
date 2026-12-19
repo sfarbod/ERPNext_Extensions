@@ -25,3 +25,11 @@ class PMSettings(Document):
 						self.default_cost_center, company
 					)
 				)
+		if getattr(self, "default_petty_cash_account", None) and company:
+			pc_company = frappe.db.get_value("Account", self.default_petty_cash_account, "company")
+			if pc_company and pc_company != company:
+				frappe.throw(
+					_("Default Petty Cash Account {0} must belong to company {1}").format(
+						self.default_petty_cash_account, company
+					)
+				)

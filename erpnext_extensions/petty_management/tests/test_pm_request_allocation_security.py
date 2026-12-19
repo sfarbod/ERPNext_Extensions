@@ -121,11 +121,12 @@ class TestPmRequestAllocationSecurity(unittest.TestCase):
 		)
 		self.assertTrue(ok)
 
-	def test_allocation_does_not_check_is_closed(self):
+	def test_allocation_checks_is_closed_for_partial_gate(self):
 		text = frappe.get_app_path("erpnext_extensions") + "/petty_management/services/allocation_service.py"
 		with open(text, encoding="utf-8") as f:
 			body = f.read()
-		self.assertNotIn("is_closed", body)
+		self.assertIn("is_closed", body)
+		self.assertIn("evaluate_clearance_eligibility_matrix", body)
 
 	def test_allocation_uses_aggregate_submitted_pe_amount(self):
 		emp = tpm._make_employee()

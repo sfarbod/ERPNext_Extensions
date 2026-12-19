@@ -159,13 +159,21 @@ def purchase_invoice_query_for_pm_clearance(doctype, txt, searchfield, start, pa
 		as_dict=True,
 	)
 	out = []
+	from erpnext_extensions.petty_management.services.purchase_invoice_readiness import (
+		get_pi_allocatable_amount,
+	)
+
+	exclude_clearance = (filters.get("exclude_clearance") or filters.get("pm_clearance") or "").strip()
 	for row in rows:
+		allocatable = get_pi_allocatable_amount(row, exclude_clearance=exclude_clearance or None)
+		if allocatable <= flt(params["min_outstanding"]):
+			continue
 		sname = _supplier_display_name(row.supplier, row.supplier_name)
 		desc = _pi_search_description(
 			supplier_name=sname,
 			supplier=row.supplier,
 			docstatus=cint(row.docstatus),
-			outstanding=flt(row.outstanding_amount),
+			outstanding=allocatable if cint(row.docstatus) == 1 else flt(row.outstanding_amount),
 			grand_total=flt(row.grand_total),
 			posting_date=row.posting_date,
 			company=company,

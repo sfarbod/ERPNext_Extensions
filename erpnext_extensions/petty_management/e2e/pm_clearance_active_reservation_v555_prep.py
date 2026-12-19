@@ -7,6 +7,8 @@ import frappe
 from frappe.utils import flt, today
 from frappe.utils.password import update_password
 
+from erpnext_extensions.petty_management.e2e.pm_e2e_auth import get_e2e_administrator_credentials
+from erpnext_extensions.petty_management.e2e.pm_e2e_pi import fresh_submitted_pi
 from erpnext_extensions.petty_management.services.allocation_service import (
 	get_pm_request_available_amount,
 	get_pm_request_paid_amount,
@@ -59,17 +61,7 @@ def _ensure_user(email: str, roles: list[str]) -> str:
 
 
 def _existing_submitted_pi() -> str:
-	rows = frappe.db.sql(
-		"""
-		select name from `tabPurchase Invoice`
-		where docstatus = 1 and ifnull(outstanding_amount, 0) >= 1
-		order by modified desc limit 1
-		""",
-		as_dict=True,
-	)
-	if not rows:
-		frappe.throw("No submitted Purchase Invoice for v5.5.5 E2E")
-	return rows[0].name
+	return fresh_submitted_pi(1000)
 
 
 def _setup_users_settings():
@@ -103,7 +95,6 @@ def prepare_return_deadlock_fixture() -> dict:
 	frappe.db.set_value("Employee", emp, "expense_approver", manager, update_modified=False)
 	frappe.db.set_value("Employee", emp, "user_id", holder, update_modified=False)
 	tpm._make_holder(emp)
-	frappe.db.set_value("Purchase Invoice", pi, "outstanding_amount", 1000, update_modified=False)
 	req, pe = tpm._fund_pm_request(emp, 1000)
 
 	# Pending allocation while headroom exists
@@ -200,7 +191,6 @@ def prepare_draft_reservation_fixture() -> dict:
 	frappe.db.set_value("Employee", emp, "expense_approver", manager, update_modified=False)
 	frappe.db.set_value("Employee", emp, "user_id", holder, update_modified=False)
 	tpm._make_holder(emp)
-	frappe.db.set_value("Purchase Invoice", pi, "outstanding_amount", 1000, update_modified=False)
 	req, pe = tpm._fund_pm_request(emp, 1000)
 
 	a = frappe.new_doc("PM Clearance")
@@ -405,7 +395,6 @@ def prepare_pending_reservation_fixture() -> dict:
 	frappe.db.set_value("Employee", emp, "expense_approver", manager, update_modified=False)
 	frappe.db.set_value("Employee", emp, "user_id", holder, update_modified=False)
 	tpm._make_holder(emp)
-	frappe.db.set_value("Purchase Invoice", pi, "outstanding_amount", 1000, update_modified=False)
 	req, pe = tpm._fund_pm_request(emp, 1000)
 	a = _insert_clearance(emp, req, pi, 700, owner=holder, manager=manager)
 	frappe.db.commit()
@@ -438,7 +427,6 @@ def prepare_return_retain_fixture() -> dict:
 	frappe.db.set_value("Employee", emp, "expense_approver", manager, update_modified=False)
 	frappe.db.set_value("Employee", emp, "user_id", holder, update_modified=False)
 	tpm._make_holder(emp)
-	frappe.db.set_value("Purchase Invoice", pi, "outstanding_amount", 1000, update_modified=False)
 	req, pe = tpm._fund_pm_request(emp, 1000)
 	a = _insert_clearance(emp, req, pi, 700, owner=holder, manager=manager)
 	b = _insert_clearance(emp, req, pi, 300, owner=holder, manager=manager)
@@ -473,7 +461,6 @@ def prepare_correction_flow_fixture() -> dict:
 	frappe.db.set_value("Employee", emp, "expense_approver", manager, update_modified=False)
 	frappe.db.set_value("Employee", emp, "user_id", holder, update_modified=False)
 	tpm._make_holder(emp)
-	frappe.db.set_value("Purchase Invoice", pi, "outstanding_amount", 1000, update_modified=False)
 	req, pe = tpm._fund_pm_request(emp, 1000)
 
 	# Valid pending first
@@ -557,16 +544,8 @@ def prepare_correction_flow_fixture() -> dict:
 @frappe.whitelist()
 def prepare_draft_delete_fixture() -> dict:
 	"""Draft A=700 for delete-release Desk lifecycle (Administrator UI delete)."""
-	from frappe.utils.password import check_password
-
 	fx = prepare_draft_reservation_fixture()
-	admin_password = "pm_admin_e2e_v555"
-	try:
-		check_password("Administrator", admin_password)
-	except Exception:
-		update_password("Administrator", admin_password)
-		frappe.db.commit()
-	fx["administrator"] = {"email": "Administrator", "password": admin_password}
+	fx["administrator"] = get_e2e_administrator_credentials()
 	return fx
 
 

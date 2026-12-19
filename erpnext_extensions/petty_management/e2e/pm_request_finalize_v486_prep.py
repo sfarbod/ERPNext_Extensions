@@ -10,6 +10,7 @@ from erpnext_extensions.e2e.e2e_fixture import e2e_run_context
 from erpnext_extensions.petty_management.tests import test_pm_clearance as tpm
 from erpnext_extensions.petty_management.tests.test_pm_request_cancel_delete import _make_clearance
 from erpnext_extensions.petty_management.tests.test_pm_request_multi_pe import (
+	_close_pm_request,
 	_create_funding_pe,
 	_ensure_pm_settings_bank,
 	_new_submitted_request,
@@ -116,6 +117,9 @@ def prepare_connections_fixture() -> dict:
 	req = _new_submitted_request(emp, 25_000)
 	pe = _create_funding_pe(req, 10_000)
 	_sync_funding_fields(req)
+	# Open + Partially Paid is not eligible for clearance. Close after partial funding.
+	_close_pm_request(req, close_reason="Partial Approval")
+	_sync_funding_fields(req)
 	cl = _make_clearance(emp, req, 4_000, submit=True)
 	_sync_funding_fields(req)
 	doc = frappe.get_doc("PM Request", req)
@@ -133,16 +137,69 @@ def prepare_connections_fixture() -> dict:
 
 
 @frappe.whitelist()
-def add_second_payment_entry_for_connections(pm_request: str) -> dict:
-	"""Add a second PE so Playwright can verify list navigation (count > 1)."""
+def prepare_connections_multi_pe_fixture() -> dict:
+	"""Create both funding entries while the Request is open, then close and clear."""
 	_site_ready()
-	_create_funding_pe(pm_request, 5_000)
-	_sync_funding_fields(pm_request)
-	doc = frappe.get_doc("PM Request", pm_request)
+	user = _ensure_user(E2E_ACCOUNTANT, ("Petty Management Accountant", "Accounts User"))
+	emp = tpm._make_employee()
+	tpm._make_holder(emp)
+	req = _new_submitted_request(emp, 25_000)
+	pe1 = _create_funding_pe(req, 10_000)
+	pe2 = _create_funding_pe(req, 5_000)
+	_sync_funding_fields(req)
+	# Open + Partially Paid is not eligible for clearance. Close after all funding is ready.
+	_close_pm_request(req, close_reason="Partial Approval")
+	_sync_funding_fields(req)
+	cl = _make_clearance(emp, req, 4_000, submit=True)
+	_sync_funding_fields(req)
+	doc = frappe.get_doc("PM Request", req)
 	payload = build_pm_request_connections_payload(doc)
 	return {
-		"pm_request": pm_request,
+		**e2e_run_context(),
+		"pm_request": req,
+		"user": user,
+		"payment_entry": pe1,
+		"payment_entry_2": pe2,
+		"payment_entries": [pe1, pe2],
+		"clearance": cl,
 		"expected_pe_count": len(payload.get("payment_entries") or []),
+		"expected_clearance_count": len(payload.get("clearances") or []),
+		"is_closed": int(doc.is_closed or 0),
+	}
+
+
+@frappe.whitelist()
+def assert_second_payment_entry_blocked_after_close(pm_request: str) -> dict:
+	"""Negative check: closed Requests cannot receive another Payment Entry."""
+	_site_ready()
+
+	def _submitted_pe_count() -> int:
+		payload = build_pm_request_connections_payload(frappe.get_doc("PM Request", pm_request))
+		return len(payload.get("payment_entries") or [])
+
+	before = _submitted_pe_count()
+	blocked = False
+	error = ""
+	try:
+		_create_funding_pe(pm_request, 5_000)
+		frappe.db.commit()
+	except Exception as exc:
+		blocked = True
+		error = str(exc)
+		frappe.db.rollback()
+	after = _submitted_pe_count()
+	is_closed = int(frappe.db.get_value("PM Request", pm_request, "is_closed") or 0)
+	if not blocked or after != before or is_closed != 1:
+		frappe.throw(
+			"Closed PM Request must reject additional Payment Entry creation without changing submitted funding."
+		)
+	return {
+		"pm_request": pm_request,
+		"blocked": blocked,
+		"error": error[:400],
+		"submitted_pe_before": before,
+		"submitted_pe_after": after,
+		"is_closed": is_closed,
 	}
 
 
@@ -155,6 +212,9 @@ def prepare_connections_live_refresh_fixture() -> dict:
 	tpm._make_holder(emp)
 	req = _new_submitted_request(emp, 22_000)
 	_create_funding_pe(req, 9_000)
+	_sync_funding_fields(req)
+	# Open + Partially Paid is not eligible for clearance. Close after partial funding.
+	_close_pm_request(req, close_reason="Partial Approval")
 	_sync_funding_fields(req)
 	doc = frappe.get_doc("PM Request", req)
 	payload = build_pm_request_connections_payload(doc)

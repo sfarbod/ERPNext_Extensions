@@ -147,15 +147,24 @@ class TestPmClearanceRequestEligibilityV5632(unittest.TestCase):
 	def test_03_partially_paid_closed_pass(self):
 		self._assert_combo("Partially Paid", "Closed", expect_ok=True)
 
-	def test_04_partially_paid_paid_status_pass(self):
-		self._assert_combo("Partially Paid", "Paid", expect_ok=True)
+	def test_04_partially_paid_open_paid_status_block(self):
+		# Open (non-Closed) + Partially Paid must NOT be eligible — even if status stamped Paid.
+		self._assert_combo("Partially Paid", "Paid", expect_ok=False)
 
 	def test_05_partially_paid_open_block(self):
-		# "Open" approximated as Waiting for Payment / non-Closed non-Paid
+		# Open Partially Paid (Waiting for Payment / Partially Paid status)
 		self._assert_combo("Partially Paid", "Waiting for Payment", expect_ok=False)
+		self._assert_combo("Partially Paid", "Partially Paid", expect_ok=False)
 
 	def test_06_partially_paid_draft_status_block(self):
 		self._assert_combo("Partially Paid", "Draft", expect_ok=False)
+
+	def test_06b_rejected_block(self):
+		self._assert_combo("Paid", "Rejected", expect_ok=False)
+		self._assert_combo("Partially Paid", "Rejected", expect_ok=False)
+
+	def test_06c_cancelled_status_block(self):
+		self._assert_combo("Paid", "Cancelled", expect_ok=False)
 
 	def test_07_unpaid_closed_block(self):
 		self._assert_combo("Not Paid", "Closed", expect_ok=False)

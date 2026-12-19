@@ -38,16 +38,15 @@ def _wf_title(link: str | None) -> str:
 
 
 def _existing_submitted_pi(min_outstanding: float = 1.0) -> str | None:
-	rows = frappe.db.sql(
-		"""
-		select name from `tabPurchase Invoice`
-		where docstatus = 1 and ifnull(outstanding_amount, 0) >= %s
-		order by modified desc limit 1
-		""",
-		(min_outstanding,),
-		as_dict=True,
-	)
-	return rows[0].name if rows else None
+	"""Create a dedicated submitted PI so leftover reservations cannot leak across tests."""
+	amount = max(float(min_outstanding or 1.0), 50_000.0)
+	pi = pm_ct._make_pi_outstanding(amount)
+	try:
+		pi.insert(ignore_permissions=True)
+		pi.submit()
+	except Exception:
+		return None
+	return pi.name
 
 
 class TestPmClearanceActiveReservationV555(unittest.TestCase):
@@ -373,9 +372,11 @@ class TestPmClearanceActiveReservationV555(unittest.TestCase):
 		frappe.db.commit()
 		self.assertEqual(flt(sum_prior_pm_request_allocations(r1, None)), 700)
 		self.assertEqual(flt(sum_prior_pm_request_allocations(r2, None)), 200)
+		# Same PI cannot be over-allocated; request independence is checked on a fresh PI.
+		pi2 = self._pi(1000)
 		with self.assertRaises(frappe.ValidationError):
-			self._make_clearance(emp, r1, pi, 301)
-		ok = self._make_clearance(emp, r2, pi, 300)
+			self._make_clearance(emp, r1, pi2, 301)
+		ok = self._make_clearance(emp, r2, pi2, 300)
 		self.assertTrue(ok)
 
 	def test_14_structural_still_blocked_on_return(self):

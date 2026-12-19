@@ -4,16 +4,14 @@
 from __future__ import annotations
 
 import frappe
-from frappe.utils.password import check_password, update_password
-
 from erpnext_extensions.e2e.e2e_fixture import e2e_run_context
+from erpnext_extensions.petty_management.e2e.pm_e2e_auth import get_e2e_administrator_credentials
 from erpnext_extensions.petty_management.tests import test_pm_clearance as tpm
 from erpnext_extensions.petty_management.tests.test_pm_request_multi_pe import (
 	_ensure_pm_settings_bank,
 	_new_submitted_request,
 )
 
-E2E_ADMIN_PASSWORD = "pm_admin_e2e_v486"
 
 
 def _site_ready() -> None:
@@ -25,14 +23,9 @@ def _site_ready() -> None:
 
 @frappe.whitelist()
 def ensure_administrator_e2e_password() -> dict:
-	"""Ensure Administrator has a known password for Playwright login."""
+	"""Return Administrator Desk credentials without rotating the password."""
 	frappe.set_user("Administrator")
-	try:
-		check_password("Administrator", E2E_ADMIN_PASSWORD)
-	except Exception:
-		update_password("Administrator", E2E_ADMIN_PASSWORD)
-		frappe.db.commit()
-	return {"email": "Administrator", "password": E2E_ADMIN_PASSWORD}
+	return get_e2e_administrator_credentials()
 
 
 @frappe.whitelist()
@@ -48,7 +41,7 @@ def prepare_admin_ui_delete_submitted_request() -> dict:
 		**e2e_run_context(),
 		"pm_request": req,
 		"docstatus": doc.docstatus,
-		"administrator": {"email": "Administrator", "password": E2E_ADMIN_PASSWORD},
+		"administrator": ensure_administrator_e2e_password(),
 	}
 
 
@@ -67,5 +60,5 @@ def prepare_connections_empty_fixture() -> dict:
 	return {
 		**e2e_run_context(),
 		"pm_request": req,
-		"administrator": {"email": "Administrator", "password": E2E_ADMIN_PASSWORD},
+		"administrator": ensure_administrator_e2e_password(),
 	}

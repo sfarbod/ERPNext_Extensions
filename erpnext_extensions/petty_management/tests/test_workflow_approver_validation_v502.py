@@ -128,6 +128,12 @@ class TestWorkflowApproverValidationV502(unittest.TestCase):
 			settings.db_set("clearance_finance_review_role", REVIEWER_ROLE, update_modified=False)
 		cls._settings = settings
 
+	def setUp(self):
+		frappe.set_user("Administrator")
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+
 	def _request_doc(self, **overrides):
 		doc = frappe._dict(
 			doctype="PM Request",
@@ -178,15 +184,17 @@ class TestWorkflowApproverValidationV502(unittest.TestCase):
 		return out
 
 	def _make_clearance_pending_finance(self, owner: str | None = None) -> str:
-		"""Lightweight Pending Finance Review clearance (draft PI, no submit)."""
+		"""Pending Finance Review clearance with funded allocation so Return save validates."""
 		frappe.db.set_value(
 			"Employee", self.employee, "expense_approver", self.mgr_good, update_modified=False
 		)
 		pi = pm_ct._make_pi_outstanding(1_000.0)
 		try:
 			pi.insert(ignore_permissions=True)
+			pi.submit()
 		except frappe.ValidationError as exc:
 			raise unittest.SkipTest(f"Purchase Invoice insert unavailable: {exc}") from exc
+		req, _pe = pm_ct._fund_pm_request(self.employee, 1_000.0)
 		cl = frappe.new_doc("PM Clearance")
 		cl.company = self.company
 		cl.employee = self.employee
@@ -199,8 +207,10 @@ class TestWorkflowApproverValidationV502(unittest.TestCase):
 				"allocated_amount": 1_000.0,
 			},
 		)
-		cl.flags.ignore_mandatory = True
-		cl.flags.ignore_validate = True
+		cl.append(
+			"request_allocations",
+			{"funding_source_type": "PM Request", "pm_request": req, "allocated_amount": 1_000.0},
+		)
 		try:
 			cl.insert(ignore_permissions=True)
 		except frappe.ValidationError as exc:
@@ -524,7 +534,8 @@ class TestWorkflowApproverValidationV502(unittest.TestCase):
 	def test_clearance_return_assignment_failure_rolls_back(self):
 		if not frappe.get_meta("PM Settings").has_field("clearance_finance_review_role"):
 			self.skipTest("clearance_finance_review_role not on site")
-		cl_name = self._make_clearance_pending_finance()
+		cl_name = self._make_clearance_pending_finance(owner=self.requester)
+		frappe.db.commit()
 		cl = frappe.get_doc("PM Clearance", cl_name)
 		before_state = cl.workflow_state
 		before_mgr = cl.manager_approver

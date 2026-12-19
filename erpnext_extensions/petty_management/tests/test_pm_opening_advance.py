@@ -205,7 +205,7 @@ class TestPMOpeningAdvance(unittest.TestCase):
 			{
 				"settlement_type": "Purchase Invoice",
 				"purchase_invoice": pi.name,
-				"allocated_amount": 15_000,
+				"allocated_amount": 5_000,
 			},
 		)
 		cl2.append(
@@ -213,13 +213,13 @@ class TestPMOpeningAdvance(unittest.TestCase):
 			{
 				"funding_source_type": "PM Opening Advance",
 				"pm_opening_advance": oa,
-				"allocated_amount": 15_000,
+				"allocated_amount": 5_000,
 			},
 		)
 		cl2.insert(ignore_permissions=True)
 		cl2.submit()
 		pm_ct._approve_pm_clearance_for_reservation(cl2.name)
-		self.assertEqual(get_opening_advance_available_amount(oa), 25_000)
+		self.assertEqual(get_opening_advance_available_amount(oa), 35_000)
 
 		cl2.cancel()
 		frappe.db.set_value("PM Clearance", cl2.name, "status", "Cancelled", update_modified=False)
@@ -270,10 +270,14 @@ class TestPMOpeningAdvance(unittest.TestCase):
 		columns, _data = get_pm_balance_report_data({})
 		labels = [c["label"] for c in columns]
 		fieldnames = [c["fieldname"] for c in columns]
-		for label in ("Funded Balance", "Opening Balance", "Total Available"):
+		for label in (
+			"Total Paid / PM Funded",
+			"Opening Available",
+			"Available for Settlement",
+		):
 			self.assertIn(label, labels)
-		idx_funded = fieldnames.index("funded_available_amount")
+		idx_funded = fieldnames.index("total_paid_amount")
 		idx_opening = fieldnames.index("opening_available_amount")
-		idx_total = fieldnames.index("current_balance")
+		idx_total = fieldnames.index("available_for_settlement")
 		self.assertLess(idx_funded, idx_total)
 		self.assertLess(idx_opening, idx_total)

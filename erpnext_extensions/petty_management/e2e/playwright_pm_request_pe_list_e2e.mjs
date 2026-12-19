@@ -98,7 +98,7 @@ async function waitTableStatus(page, status, timeoutMs = 180000) {
 async function confirmFrappePrompt(page) {
   const modal = page.locator(".modal-dialog:visible");
   await modal.waitFor({ timeout: 60000 });
-  const primary = modal.locator("button.btn-primary").first();
+  const primary = modal.locator("button.btn-modal-primary, button.btn-primary").first();
   await primary.click();
 }
 
@@ -189,16 +189,55 @@ async function openDraftPeFromTable(page) {
 }
 
 async function deleteDraftPeFromDesk(page) {
-  await page
-    .getByRole("button", { name: /^(Menu|Actions|More)$/i })
-    .first()
-    .click();
-  const dropdown = page.locator(".dropdown-menu:visible").first();
-  await dropdown.waitFor({ timeout: 60000 });
-  await dropdown
-    .getByText(/^Delete$/i)
-    .first()
-    .click();
+  // Frappe v16 Menu is an espresso body-portal; the bootstrap UL is a hidden store.
+  const opened = await page.evaluate(() => {
+    const btns = Array.from(
+      document.querySelectorAll(".menu-btn-group button, .page-head .menu-btn-group button")
+    );
+    const visible = btns.find((el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    if (!visible) return false;
+    visible.click();
+    return true;
+  });
+  if (!opened) {
+    throw new Error("Payment Entry Menu button not found");
+  }
+  await page.waitForTimeout(300);
+  const deleted = await page.evaluate(() => {
+    const exactDelete = (value) => /^Delete$/i.test((value || "").replace(/\s+/g, " ").trim());
+    // Prefer the rendered espresso row. The visible label is `.es-menu__label`;
+    // the shortcut lives in a sibling `.es-menu__shortcut` and must not be part of the action name.
+    const espressoItems = Array.from(document.querySelectorAll(".es-menu .es-menu__item"));
+    for (const el of espressoItems) {
+      const label = el.querySelector(".es-menu__label");
+      const accessible = (el.getAttribute("aria-label") || "").trim();
+      if (exactDelete(label ? label.textContent : "") || exactDelete(accessible)) {
+        el.click();
+        return true;
+      }
+    }
+    // Hidden bootstrap store: Frappe writes the action into `.menu-item-label`
+    // and the shortcut into `.menu-item-shortcut`, so innerText is "Delete Shift+Ctrl+D".
+    const stores = document.querySelectorAll(
+      ".menu-btn-group .dropdown-menu a, .menu-btn-group .dropdown-menu .dropdown-item, .menu-btn-group .dropdown-menu button"
+    );
+    for (const el of stores) {
+      const label = el.querySelector(".menu-item-label");
+      if (exactDelete(label ? label.textContent : "")) {
+        el.click();
+        return true;
+      }
+    }
+    return false;
+  });
+  if (!deleted) {
+    throw new Error("Payment Entry Delete menu item not found");
+  }
   await confirmFrappePrompt(page);
   await page
     .waitForURL(/\/app\/pm-request\//, { timeout: 180000 })
@@ -274,7 +313,7 @@ async function run() {
     await login(
       page,
       process.env.FRAPPE_E2E_USER || "Administrator",
-      process.env.FRAPPE_E2E_PASSWORD || "admin"
+      process.env.FRAPPE_E2E_PASSWORD
     );
 
     await openPmRequest(page, prep.pm_request);

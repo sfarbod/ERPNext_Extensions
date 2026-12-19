@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import unittest
+
 import frappe
-from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, today
 
 from erpnext_extensions.petty_management.services.workflow_utils import (
@@ -51,10 +52,10 @@ def _open_todos(doctype: str, name: str) -> list[dict]:
 	)
 
 
-class TestPMMultiApprovalIntegration(FrappeTestCase):
+class TestPMMultiApprovalIntegration(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
-		super().setUpClass()
+		frappe.set_user("Administrator")
 		tpm._ensure_company_context()
 		cls.manager = _ensure_user(
 			"pm_mgr_v402@example.com",
@@ -66,7 +67,12 @@ class TestPMMultiApprovalIntegration(FrappeTestCase):
 		)
 		cls.finance = _ensure_user(
 			"pm_fin_v402@example.com",
-			["Petty Management Accountant", "Accounts User", "System Manager"],
+			[
+				"Petty Management Accountant",
+				"Petty Management Clearance Reviewer",
+				"Accounts User",
+				"System Manager",
+			],
 		)
 		settings = frappe.get_single("PM Settings")
 		settings.db_set("ceo_approver", cls.ceo, update_modified=False)

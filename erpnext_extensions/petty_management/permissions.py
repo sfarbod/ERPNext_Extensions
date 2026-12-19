@@ -128,7 +128,11 @@ def _clearance_finance_queue_list_condition(user: str) -> str:
 	pending = resolve_workflow_state_link("Pending Finance Review")
 	if not pending:
 		return ""
-	return f"`tabPM Clearance`.workflow_state = {frappe.db.escape(pending, percent=False)}"
+	return (
+		f"`tabPM Clearance`.workflow_state = {frappe.db.escape(pending, percent=False)}"
+		" AND IFNULL(`tabPM Clearance`.docstatus, 0) < 2"
+		" AND IFNULL(`tabPM Clearance`.status, '') NOT IN ('Cancelled', 'Rejected')"
+	)
 
 
 def pm_request_permission_query_conditions(user: str | None = None, doctype: str | None = None) -> str:
@@ -146,6 +150,24 @@ def pm_clearance_permission_query_conditions(user: str | None = None, doctype: s
 	if queue:
 		return f"({base} OR {queue})"
 	return base
+
+
+def pm_holder_permission_query_conditions(user: str | None = None, doctype: str | None = None) -> str:
+	if _is_pm_visibility_unrestricted(user):
+		return ""
+	emp = _user_employee(user or frappe.session.user)
+	if not emp:
+		return "1=0"
+	return f"`tabPM Holder`.employee = {frappe.db.escape(emp, percent=False)}"
+
+
+def has_pm_holder_permission(doc, ptype=None, user=None, debug=False):
+	if _is_pm_visibility_unrestricted(user):
+		return True
+	if not doc:
+		return True
+	emp = _user_employee(user or frappe.session.user)
+	return bool(emp and getattr(doc, "employee", None) == emp)
 
 
 def has_pm_request_permission(doc, ptype=None, user=None, debug=False):
@@ -197,6 +219,38 @@ def _check_restricted_doc_access(doc, user, *, include_ceo: bool) -> bool:
 			user_has_clearance_finance_review_role,
 		)
 
-		if clearance_is_pending_finance_review(doc) and user_has_clearance_finance_review_role(user):
+		if user_has_clearance_finance_review_role(user) and (
+			clearance_is_pending_finance_review(doc)
+			or (
+				getattr(frappe.flags, "in_pm_workflow_apply", False)
+				and getattr(frappe.flags, "pm_return_for_correction", False)
+			)
+		):
 			return True
 	return False
+
+
+def deny_pm_e2e_http_methods() -> None:
+	"""Block Petty Management E2E fixture APIs over HTTP unless the caller is privileged.
+
+	Playwright prep uses ``bench execute`` and is unaffected. Direct ``/api/method``
+	calls from ordinary Desk users must not create fixtures or mutate test users.
+	"""
+	cmd = ""
+	path = ""
+	try:
+		cmd = str(frappe.form_dict.get("cmd") or "")
+	except Exception:
+		cmd = ""
+	try:
+		path = str(getattr(frappe.request, "path", "") or "")
+	except Exception:
+		path = ""
+	blob = f"{cmd} {path}"
+	if "erpnext_extensions.petty_management.e2e." not in blob:
+		return
+	if frappe.session.user == "Administrator":
+		return
+	if "System Manager" in set(frappe.get_roles()):
+		return
+	frappe.throw(frappe._("Not permitted"), frappe.PermissionError)

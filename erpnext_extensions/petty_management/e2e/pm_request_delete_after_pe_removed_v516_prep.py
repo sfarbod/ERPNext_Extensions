@@ -7,6 +7,7 @@ import frappe
 from frappe.utils import cint
 from frappe.utils.password import update_password
 
+from erpnext_extensions.petty_management.e2e.pm_e2e_auth import get_e2e_administrator_credentials
 from erpnext_extensions.petty_management.services.request_service import cancel_pm_request
 from erpnext_extensions.petty_management.tests import test_pm_clearance as tpm
 from erpnext_extensions.petty_management.tests.test_pm_request_multi_pe import (
@@ -17,19 +18,11 @@ from erpnext_extensions.petty_management.tests.test_pm_request_multi_pe import (
 
 PASSWORD = "pm_v516_delete_1"
 ACCOUNTANT = "pm_v516_del_acct@example.com"
-E2E_ADMIN_PASSWORD = "pm_admin_e2e_v516"
 
 
 def _ensure_admin_password() -> dict:
-	from frappe.utils.password import check_password
-
 	frappe.set_user("Administrator")
-	try:
-		check_password("Administrator", E2E_ADMIN_PASSWORD)
-	except Exception:
-		update_password("Administrator", E2E_ADMIN_PASSWORD)
-		frappe.db.commit()
-	return {"email": "Administrator", "password": E2E_ADMIN_PASSWORD}
+	return get_e2e_administrator_credentials()
 
 
 def _ensure_user(email: str, roles: list[str]) -> str:

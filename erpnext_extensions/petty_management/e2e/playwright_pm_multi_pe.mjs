@@ -32,7 +32,7 @@ async function login(page) {
   );
   await page.fill(
     "#login_password",
-    process.env.FRAPPE_E2E_PASSWORD || "admin"
+    process.env.FRAPPE_E2E_PASSWORD
   );
   await page.click('button[type="submit"]');
   await page.waitForURL(/\/(app|desk)/, { timeout: 120000 });
@@ -45,13 +45,142 @@ async function shot(page, name) {
   return p;
 }
 
-async function waitPmRequestForm(page) {
+async function waitPmRequestForm(page, name) {
   await page.waitForFunction(
-    () =>
+    (expected) =>
       window.cur_frm?.doc?.doctype === "PM Request" &&
-      !window.cur_frm.is_loading,
+      window.cur_frm.doc.name === expected &&
+      window.cur_frm.cscript?.is_onload === false,
+    name,
     { timeout: 180000 }
   );
+}
+
+async function waitPmToolbarSettled(page, name) {
+  await waitPmRequestForm(page, name);
+  await page.waitForFunction(
+    (expected) => {
+      const frm = window.cur_frm;
+      const flags = frm?._pm_action_flags;
+      if (
+        frm?.doc?.doctype !== "PM Request" ||
+        frm.doc.name !== expected ||
+        !flags ||
+        typeof flags.can_reject !== "boolean"
+      ) {
+        return false;
+      }
+      const visibleLabel = (label) =>
+        Array.from(
+          document.querySelectorAll(".page-head button, .page-actions button")
+        ).some((el) => {
+          const text = (el.innerText || el.textContent || "")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (text !== label) {
+            return false;
+          }
+          const rect = el.getBoundingClientRect();
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            !el.closest(".hide")
+          );
+        });
+      const expectActions = Boolean(
+        flags.can_reject ||
+          flags.can_cancel_pm_request ||
+          flags.can_delete_pm_request
+      );
+      return (
+        Boolean(flags.can_create_payment_entry) ===
+          visibleLabel("Create Payment Entry") &&
+        Boolean(flags.can_close_pm_request) ===
+          visibleLabel("Close PM Request") &&
+        expectActions === visibleLabel("Actions")
+      );
+    },
+    name,
+    { timeout: 90000 }
+  );
+}
+
+async function inspectActionsUi(page) {
+  const buttons = page.getByRole("button", { name: /^Actions$/i });
+  const total = await buttons.count();
+  const visible = [];
+  for (let i = 0; i < total; i += 1) {
+    const btn = buttons.nth(i);
+    if (await btn.isVisible()) {
+      visible.push({
+        index: i,
+        text: ((await btn.innerText()) || "").replace(/\s+/g, " ").trim(),
+      });
+    }
+  }
+  const groups = await page.evaluate(() => {
+    const pageHead =
+      document.querySelector(".page-container:not(.hide) .page-head") ||
+      document.querySelector(".page-head") ||
+      document;
+    const actionGroups = Array.from(
+      pageHead.querySelectorAll(".actions-btn-group")
+    ).map((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        className: el.className,
+        hidden: el.classList.contains("hide") || rect.width === 0 || rect.height === 0,
+      };
+    });
+    const innerActions = Array.from(
+      pageHead.querySelectorAll(".inner-group-button")
+    ).filter((el) => /^Actions$/i.test((el.textContent || "").trim())).length;
+    return {
+      groupCount: actionGroups.length,
+      visibleGroupCount: actionGroups.filter((g) => !g.hidden).length,
+      innerActions,
+      groups: actionGroups,
+    };
+  });
+  return {
+    total,
+    visibleCount: visible.length,
+    visible,
+    ...groups,
+  };
+}
+
+async function visibleToolbarButtons(page) {
+  const labels = ["Create Payment Entry", "Close PM Request", "Actions"];
+  const visible = {};
+  for (const label of labels) {
+    const btn = page.getByRole("button", { name: new RegExp(`^${label}$`, "i") });
+    const count = await btn.count();
+    let shown = 0;
+    for (let i = 0; i < count; i += 1) {
+      if (await btn.nth(i).isVisible()) {
+        shown += 1;
+      }
+    }
+    visible[label] = shown;
+  }
+  return visible;
+}
+
+async function openVisibleActionsMenu(page) {
+  const actions = page
+    .getByRole("button", { name: /^Actions$/i })
+    .filter({ visible: true });
+  if ((await actions.count()) !== 1) {
+    return { opened: false, items: [] };
+  }
+  await actions.first().click();
+  const menu = page.locator(".es-menu[role='menu']");
+  await menu.waitFor({ state: "visible", timeout: 15000 });
+  const items = (await menu.getByRole("menuitem").allInnerTexts()).map((t) =>
+    t.replace(/\s+/g, " ").trim()
+  );
+  return { opened: true, items };
 }
 
 async function actionFlags(page) {
@@ -114,7 +243,7 @@ async function run() {
         waitUntil: "domcontentloaded",
       }
     );
-    await waitPmRequestForm(page);
+    await waitPmToolbarSettled(page, partial.pm_request);
     evidence.screenshots.before_close_partial = await shot(
       page,
       "01_partial_before_close"
@@ -129,19 +258,34 @@ async function run() {
       test: "partial_create_pe_visible",
       pass: Boolean(flagsPartial.can_create_payment_entry),
     });
-    const duplicateActions = await page.evaluate(() => {
-      const innerActions = Array.from(
-        document.querySelectorAll(".inner-group-button .dropdown-toggle")
-      ).filter((el) => (el.textContent || "").trim() === "Actions").length;
-      const std = Array.from(
-        document.querySelectorAll(".actions-btn-group")
-      ).filter((el) => el.offsetParent !== null).length;
-      return { innerActions, std };
-    });
+    const partialToolbar = await visibleToolbarButtons(page);
+    const partialActions = await inspectActionsUi(page);
+    const partialExpectActions = Boolean(
+      flagsPartial.can_reject ||
+        flagsPartial.can_cancel_pm_request ||
+        flagsPartial.can_delete_pm_request
+    );
     results.push({
-      test: "single_actions_menu_no_duplicate_toolbar_group",
-      pass: duplicateActions.innerActions === 0 && duplicateActions.std >= 1,
-      evidence: duplicateActions,
+      test: "partial_settled_toolbar_matches_permissions",
+      pass:
+        flagsPartial.can_create_payment_entry === true &&
+        flagsPartial.can_close_pm_request === true &&
+        partialExpectActions === false &&
+        partialToolbar["Create Payment Entry"] === 1 &&
+        partialToolbar["Close PM Request"] === 1 &&
+        partialToolbar.Actions === 0 &&
+        partialActions.visibleCount === 0 &&
+        partialActions.visibleGroupCount === 0 &&
+        partialActions.innerActions === 0,
+      evidence: {
+        flags: {
+          can_reject: flagsPartial.can_reject,
+          can_cancel_pm_request: flagsPartial.can_cancel_pm_request,
+          can_delete_pm_request: flagsPartial.can_delete_pm_request,
+        },
+        toolbar: partialToolbar,
+        actions: partialActions,
+      },
     });
 
     // Fully paid: Close still visible
@@ -151,7 +295,7 @@ async function run() {
         waitUntil: "domcontentloaded",
       }
     );
-    await waitPmRequestForm(page);
+    await waitPmToolbarSettled(page, full.pm_request);
     evidence.screenshots.fully_paid = await shot(page, "02_fully_paid_form");
     const flagsFull = await actionFlags(page);
     results.push({
@@ -167,7 +311,7 @@ async function run() {
         waitUntil: "domcontentloaded",
       }
     );
-    await waitPmRequestForm(page);
+    await waitPmToolbarSettled(page, draftCase.pm_request);
     evidence.screenshots.draft_pe = await shot(page, "03_draft_pe_form");
     const flagsDraft = await actionFlags(page);
     results.push({
@@ -184,6 +328,20 @@ async function run() {
       pass: flagsDraft.can_create_payment_entry === false,
       flags: flagsDraft,
     });
+    const draftActions = await inspectActionsUi(page);
+    const draftMenu = await openVisibleActionsMenu(page);
+    await page.keyboard.press("Escape").catch(() => null);
+    results.push({
+      test: "single_actions_menu_no_duplicate_toolbar_group",
+      pass:
+        flagsDraft.can_reject === true &&
+        draftActions.visibleCount === 1 &&
+        draftActions.visibleGroupCount === 1 &&
+        draftActions.innerActions === 0 &&
+        draftMenu.opened &&
+        draftMenu.items.some((item) => /^PM Reject$/i.test(item)),
+      evidence: { actions: draftActions, menu: draftMenu, flags: flagsDraft },
+    });
 
     await page.goto(
       `${BASE}/app/pm-request/${encodeURIComponent(partial.pm_request)}`,
@@ -191,7 +349,7 @@ async function run() {
         waitUntil: "domcontentloaded",
       }
     );
-    await waitPmRequestForm(page);
+    await waitPmToolbarSettled(page, partial.pm_request);
     const peListVisible = await page
       .locator("#pm-request-pe-list table")
       .count();
@@ -207,7 +365,7 @@ async function run() {
         waitUntil: "domcontentloaded",
       }
     );
-    await waitPmRequestForm(page);
+    await waitPmToolbarSettled(page, multi.pm_request);
     evidence.screenshots.multi_pe_form = await shot(page, "05_multi_pe_form");
     const flagsMulti = await actionFlags(page);
     results.push({
@@ -230,38 +388,51 @@ async function run() {
       });
     }
 
-    const menuInfo = await page.evaluate(async () => {
-      await new Promise((r) => setTimeout(r, 2500));
-      const group = document.querySelector(".actions-btn-group");
-      if (!group) {
-        return { ok: false, items: [], reason: "no_actions_group" };
-      }
-      const btn = group.querySelector("button") || group.querySelector(".btn");
-      btn?.click();
-      await new Promise((r) => setTimeout(r, 600));
-      const items = Array.from(group.querySelectorAll(".dropdown-item")).map(
-        (el) => (el.textContent || "").trim()
-      );
-      return { ok: true, items };
-    });
+    const multiActions = await inspectActionsUi(page);
+    const multiExpectActions = Boolean(
+      flagsMulti.can_reject ||
+        flagsMulti.can_cancel_pm_request ||
+        flagsMulti.can_delete_pm_request
+    );
+    let menuInfo = {
+      opened: false,
+      items: [],
+      actions: multiActions,
+      expectActions: multiExpectActions,
+    };
+    if (multiExpectActions) {
+      menuInfo = {
+        ...(await openVisibleActionsMenu(page)),
+        actions: multiActions,
+        expectActions: multiExpectActions,
+      };
+      await page.keyboard.press("Escape").catch(() => null);
+    }
     const menuText = (menuInfo.items || []).join("\n");
+    const rejectVisible = await page
+      .getByRole("menuitem", { name: /^PM Reject$/i })
+      .count();
     results.push({
       test: "actions_menu_no_pm_reject",
-      pass: menuInfo.ok && !/PM Reject/i.test(menuText),
-      evidence: menuInfo,
+      pass:
+        flagsMulti.can_reject === false &&
+        multiExpectActions === false &&
+        multiActions.visibleCount === 0 &&
+        multiActions.visibleGroupCount === 0 &&
+        !/PM Reject/i.test(menuText) &&
+        rejectVisible === 0,
+      evidence: { ...menuInfo, rejectVisible },
     });
-    // v3.8.5+: View Payment Entries is a custom button (outside workflow Actions menu).
-    const viewPeVisible = await page.evaluate(() =>
-      Array.from(document.querySelectorAll("a, button, .btn")).some((el) =>
-        /View Payment Entries/i.test((el.textContent || "").trim())
-      )
-    );
+    const peTableVisible = await page.evaluate(() => {
+      const table = document.querySelector("#pm-request-pe-list table");
+      return Boolean(table && table.offsetParent !== null);
+    });
     results.push({
-      test: "actions_menu_has_view_payment_entries",
-      pass: viewPeVisible,
-      evidence: { viewPeVisible, menuHadView: /View Payment Entries/i.test(menuText) },
+      test: "payment_entry_table_visible",
+      pass: peTableVisible,
+      evidence: { peTableVisible },
     });
-    if (viewPeVisible || menuInfo.ok) {
+    if (peTableVisible || flagsMulti.can_view_payment_entries) {
       await page.evaluate(
         (args) => {
           frappe.route_options = args.filters || {

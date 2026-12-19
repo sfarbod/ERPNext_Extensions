@@ -14,6 +14,8 @@ from erpnext_extensions.petty_management.services.business_status_service import
 )
 
 PM_PENDING_EDITABLE_FIELDS = frozenset({"remark"})
+# Read-only Desk fields that still must not change through a pending save.
+PM_PENDING_PROTECTED_FIELDS = frozenset({"journal_entry", "purchase_invoice"})
 _PENDING_SAVE_IGNORE_FIELDS = frozenset({"modified", "modified_by"})
 _CHILD_SYSTEM_FIELDS = frozenset(
 	{
@@ -142,7 +144,7 @@ def _changed_parent_fields(doc: Document) -> set[str]:
 		return set()
 	changed: set[str] = set()
 	for fname in doc.meta.get_valid_columns():
-		if not _parent_field_is_user_editable(doc, fname):
+		if fname not in PM_PENDING_PROTECTED_FIELDS and not _parent_field_is_user_editable(doc, fname):
 			continue
 		df = doc.meta.get_field(fname)
 		fieldtype = getattr(df, "fieldtype", None) if df else None
@@ -167,7 +169,7 @@ def _child_tables_changed(doc: Document) -> bool:
 			if not prev:
 				return True
 			for field in row.meta.get_valid_columns():
-				if not _child_field_is_user_editable(row, field):
+				if field not in PM_PENDING_PROTECTED_FIELDS and not _child_field_is_user_editable(row, field):
 					continue
 				child_df = row.meta.get_field(field)
 				fieldtype = getattr(child_df, "fieldtype", None) if child_df else None
@@ -204,6 +206,21 @@ def assert_pm_clearance_remark_locked_after_submit(doc: Document) -> None:
 			_("Remarks cannot be changed after Finance Approve."),
 			title=_("Read only"),
 		)
+
+
+def assert_pending_not_editable_before_link_check(doc: Document) -> None:
+	"""Run the pending-edit guard before Frappe link validation.
+
+	``Document._save`` calls ``_validate_links`` before ``before_validate``. A
+	pending save that changes a Link such as ``journal_entry`` would otherwise
+	fail with a missing-link error, and a change to another existing Link could
+	skip the remark-only lock if that field is read-only on Desk.
+	"""
+	if doc.is_new():
+		return
+	if not doc.get_doc_before_save():
+		doc.load_doc_before_save()
+	assert_pending_not_editable(doc)
 
 
 def assert_pending_not_editable(doc: Document) -> None:

@@ -5,57 +5,176 @@ from frappe import _
 from frappe.utils import flt, getdate, today
 
 from erpnext_extensions.petty_management.services.allocation_service import (
+	clearance_eligibility_sql,
 	get_pm_request_available_amount,
 	get_pm_request_paid_amount,
 	sum_prior_pm_request_allocations,
 )
 from erpnext_extensions.petty_management.services.holder_service import (
-	get_account_gl_balance,
 	get_holder_balances,
-	get_holder_funded_reserved_amount,
+	resolve_holder_petty_cash_account,
 )
 
 
 def get_holder_rows(filters=None):
+	"""Holders visible to the current user (permission_query + User Permissions)."""
 	filters = frappe._dict(filters or {})
-	conditions = "1=1"
-	params: dict = {}
+	list_filters: dict = {}
 	if filters.get("company"):
-		conditions += " and company = %(company)s"
-		params["company"] = filters.company
+		list_filters["company"] = filters.company
 	if filters.get("employee"):
-		conditions += " and employee = %(employee)s"
-		params["employee"] = filters.employee
-
-	return frappe.db.sql(
-		f"""
-		select name, employee, employee_name, company, petty_cash_account, max_balance
-		from `tabPM Holder`
-		where {conditions}
-		order by company, employee
-		""",
-		params,
-		as_dict=True,
+		list_filters["employee"] = filters.employee
+	return frappe.get_list(
+		"PM Holder",
+		filters=list_filters,
+		fields=["name", "employee", "employee_name", "company", "petty_cash_account", "max_balance"],
+		order_by="company, employee",
+		limit_page_length=0,
 	)
 
 
 def get_pm_balance_report_data(filters=None):
+	"""PM Balance Report — commitment → funding/settlement → GL → limits.
+
+	Invariant (may fail with external party GL):
+	Employee Party GL Outstanding ?= Available for Settlement + Pending Settlement.
+	Difference is exposed as Reconciliation Difference (never forced to zero).
+	"""
 	columns = [
+		# Group A — Request / Commitment
 		{
 			"label": _("Employee"),
 			"fieldname": "employee",
 			"fieldtype": "Link",
 			"options": "Employee",
-			"width": 140,
+			"width": 120,
 		},
-		{"label": _("Employee Name"), "fieldname": "employee_name", "fieldtype": "Data", "width": 160},
+		{
+			"label": _("PM Holder"),
+			"fieldname": "holder",
+			"fieldtype": "Link",
+			"options": "PM Holder",
+			"width": 150,
+		},
 		{
 			"label": _("Company"),
 			"fieldname": "company",
 			"fieldtype": "Link",
 			"options": "Company",
+			"width": 130,
+		},
+		{
+			"label": _("Total Requested"),
+			"fieldname": "total_requested_amount",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
+		{
+			"label": _("Total Paid / PM Funded"),
+			"fieldname": "total_paid_amount",
+			"fieldtype": "Currency",
+			"width": 150,
+		},
+		{
+			"label": _("Total Unpaid"),
+			"fieldname": "total_unpaid_amount",
+			"fieldtype": "Currency",
+			"width": 120,
+		},
+		# Group B — Funding and Settlement (operational)
+		{
+			"label": _("Total Settled (PM JE)"),
+			"fieldname": "total_settled_amount",
+			"fieldtype": "Currency",
 			"width": 140,
 		},
+		{
+			"label": _("Pending Settlement"),
+			"fieldname": "pending_settlement_amount",
+			"fieldtype": "Currency",
+			"width": 140,
+		},
+		{
+			"label": _("Draft Reservation"),
+			"fieldname": "draft_reservation_amount",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
+		{
+			"label": _("Active Unposted Reservation"),
+			"fieldname": "active_unposted_reservation_amount",
+			"fieldtype": "Currency",
+			"width": 170,
+		},
+		{
+			"label": _("Opening Available"),
+			"fieldname": "opening_available_amount",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
+		{
+			"label": _("Available for Settlement"),
+			"fieldname": "available_for_settlement",
+			"fieldtype": "Currency",
+			"width": 150,
+		},
+		# Group C — Accounting Position
+		{
+			"label": _("Opening GL Balance"),
+			"fieldname": "opening_gl_balance",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
+		{
+			"label": _("GL Debit Turnover"),
+			"fieldname": "gl_debit_turnover",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
+		{
+			"label": _("GL Credit Turnover"),
+			"fieldname": "gl_credit_turnover",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
+		{
+			"label": _("Closing Employee Party GL Outstanding"),
+			"fieldname": "employee_party_gl_outstanding",
+			"fieldtype": "Currency",
+			"width": 180,
+		},
+		{
+			"label": _("Reconciliation Difference"),
+			"fieldname": "reconciliation_difference",
+			"fieldtype": "Currency",
+			"width": 160,
+		},
+		# Group D — Limit Control
+		{
+			"label": _("Maximum Advance Limit"),
+			"fieldname": "maximum_advance_limit",
+			"fieldtype": "Currency",
+			"width": 140,
+		},
+		{
+			"label": _("Current Limit Utilization"),
+			"fieldname": "current_limit_utilization",
+			"fieldtype": "Currency",
+			"width": 150,
+		},
+		{
+			"label": _("Remaining Limit"),
+			"fieldname": "remaining_limit",
+			"fieldtype": "Currency",
+			"width": 130,
+		},
+		{
+			"label": _("Limit Excess"),
+			"fieldname": "limit_excess",
+			"fieldtype": "Currency",
+			"width": 120,
+		},
+		# Context
 		{
 			"label": _("Petty Cash Account"),
 			"fieldname": "petty_cash_account",
@@ -67,118 +186,69 @@ def get_pm_balance_report_data(filters=None):
 			"label": _("Holders on Account"),
 			"fieldname": "holders_sharing_account",
 			"fieldtype": "Int",
-			"width": 120,
-		},
-		{
-			"label": _("Shared Account"),
-			"fieldname": "account_is_shared",
-			"fieldtype": "Check",
-			"width": 100,
-		},
-		{
-			"label": _("Funded Balance"),
-			"fieldname": "funded_available_amount",
-			"fieldtype": "Currency",
-			"width": 130,
-		},
-		{
-			"label": _("Opening Balance"),
-			"fieldname": "opening_available_amount",
-			"fieldtype": "Currency",
-			"width": 130,
-		},
-		{
-			"label": _("Total Available"),
-			"fieldname": "current_balance",
-			"fieldtype": "Currency",
-			"width": 130,
-		},
-		{
-			"label": _("Account GL Balance (Account-Level)"),
-			"fieldname": "account_gl_balance",
-			"fieldtype": "Currency",
-			"width": 180,
-		},
-		{
-			"label": _("Total Funded (Paid)"),
-			"fieldname": "total_paid_amount",
-			"fieldtype": "Currency",
-			"width": 120,
-		},
-		{
-			"label": _("Funded Reserved"),
-			"fieldname": "funded_reserved_amount",
-			"fieldtype": "Currency",
-			"width": 120,
-		},
-		{
-			"label": _("Opening Gross"),
-			"fieldname": "opening_gross_amount",
-			"fieldtype": "Currency",
-			"width": 120,
-		},
-		{
-			"label": _("Opening Previously Settled"),
-			"fieldname": "opening_previously_settled_amount",
-			"fieldtype": "Currency",
-			"width": 150,
-		},
-		{
-			"label": _("Opening Remaining at Cutover"),
-			"fieldname": "opening_remaining_at_cutover",
-			"fieldtype": "Currency",
-			"width": 160,
-		},
-		{
-			"label": _("Opening Allocated in PM"),
-			"fieldname": "opening_allocated_amount",
-			"fieldtype": "Currency",
-			"width": 150,
-		},
-		{
-			"label": _("Pending Settlement Amount"),
-			"fieldname": "pending_clearance_amount",
-			"fieldtype": "Currency",
-			"width": 140,
-		},
-		{"label": _("Settled Amount"), "fieldname": "consumed_amount", "fieldtype": "Currency", "width": 120},
-		{"label": _("Max Balance"), "fieldname": "max_balance", "fieldtype": "Currency", "width": 120},
-		{
-			"label": _("Remaining Limit"),
-			"fieldname": "remaining_limit",
-			"fieldtype": "Currency",
-			"width": 120,
+			"width": 110,
 		},
 	]
 
-	# Cache account-level GL once per (company, account) — identical for all holders sharing it.
-	gl_cache: dict[tuple[str, str], float] = {}
+	gl_cache: dict[tuple[str, str, str], float] = {}
 	data = []
 	for holder in get_holder_rows(filters):
 		balances = get_holder_balances(holder.name)
-		acc_key = (holder.company or "", holder.petty_cash_account or "")
-		if acc_key not in gl_cache:
-			gl_cache[acc_key] = get_account_gl_balance(holder.petty_cash_account, holder.company)
-		account_gl = gl_cache[acc_key]
+		emp = (holder.employee or "").strip()
+		resolved_account = resolve_holder_petty_cash_account(
+			holder=holder.name,
+			petty_cash_account=holder.petty_cash_account,
+			company=holder.company,
+		)
+		gl_key = (holder.company or "", resolved_account or "", emp)
+		if gl_key not in gl_cache:
+			gl_cache[gl_key] = balances.account_gl_balance
+		# Active Unposted Reservation = Draft + Pending (not yet submitted settlement JE).
+		# Settled allocations remain in Total Settled and still reserve funding internally.
+		active_unposted = max(
+			0.0, flt(balances.funded_reserved_amount) - flt(balances.settled_reservation_amount)
+		)
+		active_reservation = flt(balances.funded_reserved_amount)
 		data.append(
 			{
-				**holder,
-				"account_gl_balance": account_gl,
-				"holders_sharing_account": balances.holders_sharing_account,
-				"account_is_shared": 1 if balances.account_is_shared else 0,
-				"funded_available_amount": balances.funded_available_amount,
-				"opening_available_amount": balances.opening_available_amount,
-				"current_balance": balances.available_amount,
+				"name": holder.name,
+				"employee": holder.employee,
+				"employee_name": holder.employee_name,
+				"holder": holder.name,
+				"company": holder.company,
+				"petty_cash_account": resolved_account or holder.petty_cash_account,
+				"total_requested_amount": balances.total_requested_amount,
 				"total_paid_amount": balances.total_paid_amount,
-				"total_allocated_amount": balances.total_allocated_amount,
-				"funded_reserved_amount": get_holder_funded_reserved_amount(holder.name),
-				"opening_gross_amount": balances.opening_gross_amount,
-				"opening_previously_settled_amount": balances.opening_previously_settled_amount,
-				"opening_remaining_at_cutover": balances.opening_remaining_at_cutover,
-				"opening_allocated_amount": balances.opening_allocated_amount,
+				"total_unpaid_amount": balances.total_unpaid_amount,
+				# Total Paid / Funded are identical (valid submitted Pay PEs only).
+				"total_funded_amount": balances.total_paid_amount,
+				"total_settled_amount": balances.settled_amount,
+				"pending_settlement_amount": balances.pending_clearance_amount,
+				"draft_reservation_amount": balances.draft_reservation_amount,
+				"active_unposted_reservation_amount": active_unposted,
+				"active_reservation_amount": active_reservation,
+				"settled_reservation_amount": balances.settled_reservation_amount,
+				"opening_available_amount": balances.opening_available_amount,
+				"available_for_settlement": balances.available_amount,
+				"opening_gl_balance": balances.opening_gl_balance,
+				"gl_debit_turnover": balances.gl_debit_turnover,
+				"gl_credit_turnover": balances.gl_credit_turnover,
+				"employee_party_gl_outstanding": gl_cache[gl_key],
+				"reconciliation_difference": balances.reconciliation_difference,
+				"maximum_advance_limit": holder.max_balance,
+				"current_limit_utilization": balances.limit_utilization,
+				"remaining_limit": balances.remaining_limit,
+				"limit_excess": balances.limit_excess,
+				"holders_sharing_account": balances.holders_sharing_account,
+				# Backward-compatible aliases
+				"account_gl_balance": gl_cache[gl_key],
+				"current_balance": balances.available_amount,
+				"funded_available_amount": balances.funded_available_amount,
 				"pending_clearance_amount": balances.pending_clearance_amount,
 				"consumed_amount": balances.settled_amount,
-				"remaining_limit": balances.remaining_limit,
+				"funded_reserved_amount": active_reservation,
+				"reserved_amount": active_reservation,
+				"max_balance": holder.max_balance,
 			}
 		)
 	return columns, data
@@ -334,10 +404,10 @@ def get_pm_pending_clearance_report_data(filters=None):
 			"width": 160,
 		},
 		{
-			"label": _("Account GL Balance (Account-Level)"),
+			"label": _("Account GL Balance"),
 			"fieldname": "account_gl_balance",
 			"fieldtype": "Currency",
-			"width": 180,
+			"width": 150,
 		},
 		{
 			"label": _("Holders on Account"),
@@ -365,15 +435,11 @@ def get_pm_pending_clearance_report_data(filters=None):
 		},
 	]
 
-	gl_cache: dict[tuple[str, str], float] = {}
 	data = []
 	for holder in get_holder_rows(filters):
 		balances = get_holder_balances(holder.name)
 		if balances.available_amount <= 0 and balances.pending_clearance_amount <= 0:
 			continue
-		acc_key = (holder.company or "", holder.petty_cash_account or "")
-		if acc_key not in gl_cache:
-			gl_cache[acc_key] = get_account_gl_balance(holder.petty_cash_account, holder.company)
 		last_dt = frappe.db.sql(
 			"""
 			select max(transaction_date) from `tabPM Clearance`
@@ -384,7 +450,7 @@ def get_pm_pending_clearance_report_data(filters=None):
 		data.append(
 			{
 				**holder,
-				"account_gl_balance": gl_cache[acc_key],
+				"account_gl_balance": balances.account_gl_balance,
 				"holders_sharing_account": balances.holders_sharing_account,
 				"current_balance": balances.available_amount,
 				"pending_clearance_amount": balances.pending_clearance_amount,
@@ -456,11 +522,8 @@ def get_pm_request_availability_report_data(filters=None):
 		{"label": _("Posting Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 110},
 	]
 
-	# Align with clearance eligibility funding gate (v5.6.32): Paid or Partially Paid.
-	conditions = [
-		"pr.docstatus = 1",
-		"ifnull(pr.payment_status, '') in ('Paid', 'Partially Paid')",
-	]
+	# Same clearance eligibility matrix as Link query / server validation.
+	conditions = [clearance_eligibility_sql("pr")]
 	params = {}
 	if filters.get("company"):
 		conditions.append("pr.company = %(company)s")

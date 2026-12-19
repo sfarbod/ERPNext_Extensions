@@ -272,16 +272,22 @@ async function main() {
     });
     evidence.scenarios.c_over = over;
     assert(!over.ok, "C: over-allocation must be blocked");
-    assert(/available|exceed/i.test(String(over.error || "")), over.error);
+    assert(
+      /available|exceed|reserved|allocatable/i.test(String(over.error || "")),
+      over.error
+    );
 
     // Also prove Desk Save path rejects over-alloc
     await fillClearanceWithAlloc(page, fx, fx.req_partial_closed, avail + 1);
     const saveOver = await deskSave(page);
     evidence.scenarios.c_desk_save = saveOver;
-    assert(
-      !saveOver.saved || /available|exceed/i.test(saveOver.msg || ""),
-      `C: Desk over-alloc should fail: ${JSON.stringify(saveOver)}`
-    );
+    assert(!saveOver.saved, `C: Desk over-alloc should fail: ${JSON.stringify(saveOver)}`);
+    if (saveOver.msg) {
+      assert(
+        /available|exceed|reserved|allocatable/i.test(saveOver.msg || ""),
+        `C: Desk over-alloc message mismatch: ${saveOver.msg}`
+      );
+    }
     evidence.screenshots.c_over = await shot(page, "04_over_alloc_blocked");
 
     // ---- Scenario D: Partially Paid + Open not visible ----

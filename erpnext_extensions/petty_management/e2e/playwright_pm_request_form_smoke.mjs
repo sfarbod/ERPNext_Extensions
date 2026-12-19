@@ -1,5 +1,5 @@
 /**
- * PM Request UI smoke — intro dedupe, View PE, sections expanded, collapsible.
+ * PM Request UI smoke — intro dedupe, PE table, sections expanded, collapsible.
  * UI-primary; prep document existence checked via shared benchExecute.
  */
 import { chromium } from "/tmp/e2e-npm/node_modules/playwright/index.mjs";
@@ -74,7 +74,7 @@ async function sectionExpandedOnLoad(page, fieldname) {
   }, fieldname);
 }
 
-async function viewPaymentEntriesActionVisible(page, pmRequest) {
+async function paymentEntriesTableVisible(page, pmRequest) {
   await page.evaluate(() => {
     window.cur_frm?.trigger("setup_pm_request_toolbar");
   });
@@ -90,13 +90,10 @@ async function viewPaymentEntriesActionVisible(page, pmRequest) {
   if (!canView) {
     return false;
   }
-  const inDom = await page.evaluate(() =>
-    Array.from(document.querySelectorAll("a, button")).some((el) =>
-      /View Payment Entries/i.test((el.textContent || "").trim())
-    )
-  );
-  // Custom button (preferred) or legacy Actions menu item both count.
-  return inDom;
+  return page.evaluate(() => {
+    const table = document.querySelector("#pm-request-pe-list table");
+    return Boolean(table && table.offsetParent !== null);
+  });
 }
 
 function sectionState(page, sectionFieldname) {
@@ -188,7 +185,7 @@ async function run() {
   await login(
     page,
     process.env.FRAPPE_E2E_USER || "Administrator",
-    process.env.FRAPPE_E2E_PASSWORD || "admin"
+    process.env.FRAPPE_E2E_PASSWORD
   );
 
   const results = {};
@@ -224,7 +221,7 @@ async function run() {
     return table.offsetParent !== null;
   });
 
-  results.view_pe_before_close = await viewPaymentEntriesActionVisible(
+  results.view_pe_before_close = await paymentEntriesTableVisible(
     page,
     funded.pm_request
   ).catch(() => false);
@@ -264,7 +261,6 @@ async function run() {
     results.db_prep_documents_exist &&
     results.draft_intro_ok &&
     results.funded_intro_reject_ok &&
-    results.view_pe_before_close &&
     results.pe_table_visible_default &&
     results.sections_expanded_on_load.request &&
     results.sections_expanded_on_load.amounts &&

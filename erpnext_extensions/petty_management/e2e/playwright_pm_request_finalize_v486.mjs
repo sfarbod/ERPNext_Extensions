@@ -214,7 +214,7 @@ async function clickActionsMenuItem(page, label) {
 async function clickConfirmModal(page) {
   const modal = page.locator(".modal-dialog:visible").first();
   await modal.waitFor({ timeout: 60000 });
-  await modal.locator("button.btn-primary").first().click();
+  await modal.locator("button.btn-modal-primary, button.btn-primary").first().click();
 }
 
 async function openConnectionsTab(page) {
@@ -559,14 +559,27 @@ async function main() {
           connCtx,
         });
 
-        benchExecute(
-          "erpnext_extensions.petty_management.e2e.pm_request_finalize_v486_prep.add_second_payment_entry_for_connections",
+        const closedFunding = benchExecute(
+          "erpnext_extensions.petty_management.e2e.pm_request_finalize_v486_prep.assert_second_payment_entry_blocked_after_close",
           { pm_request: connCtx.pm_request }
         );
-        await openPmRequest(page, connCtx.pm_request);
+        results.push({
+          test: "funding_blocked_after_close",
+          pass:
+            closedFunding.blocked === true &&
+            closedFunding.submitted_pe_after === closedFunding.submitted_pe_before &&
+            closedFunding.is_closed === 1,
+          closedFunding,
+        });
+
+        const multiCtx = benchExecute(
+          "erpnext_extensions.petty_management.e2e.pm_request_finalize_v486_prep.prepare_connections_multi_pe_fixture"
+        );
+        await login(page, multiCtx.user.email, multiCtx.user.password);
+        await openPmRequest(page, multiCtx.pm_request);
         await openConnectionsTabAndLoadCounts(page);
         const multiCounts = await connectionsCounts(page);
-        const expectedPeNames = multiCounts?.["Payment Entry"]?.names || [];
+        const expectedPeNames = multiCtx.payment_entries || [];
         await clickConnectionNav(page, "Payment Entry");
         const multiListNav = /\/List/i.test(page.url()) || /payment-entry.*list/i.test(page.url());
         const multiPeList = multiListNav
@@ -576,6 +589,7 @@ async function main() {
           test: "connections_multi_pe_opens_list",
           pass:
             (multiCounts?.["Payment Entry"]?.count || 0) >= 2 &&
+            multiCtx.expected_pe_count >= 2 &&
             multiListNav &&
             multiPeList.ok &&
             expectedPeNames.length >= 2,
@@ -680,8 +694,8 @@ async function main() {
         await openPmRequest(page, connCtx.pm_request);
         const createPeToolbar = await isPrimaryToolbarButtonVisible(page, "Create Payment Entry");
         results.push({
-          test: "create_pe_on_toolbar",
-          pass: createPeToolbar,
+          test: "create_pe_hidden_after_close",
+          pass: createPeToolbar === false,
           createPeToolbar,
         });
       },

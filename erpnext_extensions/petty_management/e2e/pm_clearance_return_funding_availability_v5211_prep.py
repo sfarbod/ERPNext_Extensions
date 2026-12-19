@@ -7,6 +7,7 @@ import frappe
 from frappe.utils import flt, today
 from frappe.utils.password import update_password
 
+from erpnext_extensions.petty_management.e2e.pm_e2e_pi import fresh_submitted_pi
 from erpnext_extensions.petty_management.services.allocation_service import (
 	get_pm_request_allocation_context,
 )
@@ -57,19 +58,7 @@ def _ensure_user(email: str, roles: list[str]) -> str:
 
 
 def _existing_submitted_pi() -> str:
-	rows = frappe.db.sql(
-		"""
-		select name
-		from `tabPurchase Invoice`
-		where docstatus = 1 and ifnull(outstanding_amount, 0) >= 1
-		order by modified desc
-		limit 1
-		""",
-		as_dict=True,
-	)
-	if not rows:
-		frappe.throw("No submitted Purchase Invoice available for v5.2.11 E2E")
-	return rows[0].name
+	return fresh_submitted_pi(FUNDED)
 
 
 @frappe.whitelist()
@@ -106,7 +95,6 @@ def prepare_v5211_funding_deadlock_fixtures() -> dict:
 	frappe.db.set_value("Employee", emp, "user_id", holder, update_modified=False)
 	tpm._make_holder(emp)
 
-	frappe.db.set_value("Purchase Invoice", pi_name, "outstanding_amount", FUNDED, update_modified=False)
 	req, pe = tpm._fund_pm_request(emp, FUNDED)
 
 	# Settled prior reservation
@@ -195,7 +183,6 @@ def prepare_v5211_funding_deadlock_fixtures() -> dict:
 		""",
 		(FUNDED, cl.name),
 	)
-	frappe.db.set_value("Purchase Invoice", pi_name, "outstanding_amount", FUNDED, update_modified=False)
 	frappe.db.commit()
 
 	ctx = get_pm_request_allocation_context(req, pm_clearance=cl.name)

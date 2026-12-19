@@ -263,7 +263,11 @@ class TestPmRequestCancelEligibility(unittest.TestCase):
 		tpm._make_holder(emp)
 		req, pe = _funded_request(emp, 40_000)
 		cl = _make_clearance(emp, req, 4_000, submit=False)
-		_cancel_pe(pe, req)
+		# Draft clearance reserves funded amount; cancelling the only PE would
+		# leave reservation above remaining funding and is blocked.
+		with self.assertRaises(ValidationError):
+			_cancel_pe(pe, req)
+		self.assertEqual(cint(frappe.db.get_value("Payment Entry", pe, "docstatus")), 1)
 		if status == "Draft":
 			_set_clearance_status(cl, "Draft", docstatus=0)
 		else:
@@ -337,7 +341,9 @@ class TestPmRequestCancelEligibility(unittest.TestCase):
 		tpm._make_holder(emp)
 		req, pe = _funded_request(emp, 22_000)
 		_make_clearance(emp, req, 3_000, submit=False)
-		_cancel_pe(pe, req)
+		with self.assertRaises(ValidationError):
+			_cancel_pe(pe, req)
+		self.assertEqual(cint(frappe.db.get_value("Payment Entry", pe, "docstatus")), 1)
 		_assert_blocked_with(self, req, "draft", "clearance")
 
 	def test_cancel_submitted_pe_rejected_clearance_blocks(self):

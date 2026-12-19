@@ -340,6 +340,12 @@ def create_payment_entry(pm_request: str, paid_amount: float | None = None) -> s
 		frappe.throw(_("Please submit PM Request before creating Payment Entry."))
 	if not frappe.has_permission("PM Request", "submit", doc=doc):
 		frappe.throw(_("Not permitted to create Payment Entry"), frappe.PermissionError)
+	if not frappe.has_permission("Payment Entry", "create"):
+		frappe.throw(_("Not permitted to create Payment Entry"), frappe.PermissionError)
+	settings_preview = get_pm_settings()
+	if settings_preview and settings_preview.auto_submit_payment_entry:
+		if not frappe.has_permission("Payment Entry", "submit"):
+			frappe.throw(_("Not permitted to submit Payment Entry"), frappe.PermissionError)
 
 	settings = get_pm_settings()
 	if not doc.employee:

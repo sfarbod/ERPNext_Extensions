@@ -172,8 +172,8 @@ class TestPMProductionHardening(unittest.TestCase):
 		pi.submit()
 		names = []
 		for _ in range(3):
-			cl = _clearance_pi(emp, pi, 500)
-			cl.append("request_allocations", {"pm_request": req_name, "allocated_amount": 500})
+			cl = _clearance_pi(emp, pi, 300)
+			cl.append("request_allocations", {"pm_request": req_name, "allocated_amount": 300})
 			cl.insert()
 			names.append(cl.name)
 			frappe.db.commit()

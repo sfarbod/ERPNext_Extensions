@@ -48,7 +48,7 @@ async function main() {
   const evidence = { scenarios: {}, screenshots: {} };
   const fx = prep("prepare_balance_audit_fixtures");
   evidence.fixtures = fx;
-  assert(fx.report.account_level_column, "report must label Account GL as Account-Level");
+  assert(fx.report.party_gl_column, "report must show Employee Party GL Outstanding");
   assert(fx.refreshed.current_balance !== 1, "refresh must overwrite stale Total Available");
 
   const browser = await chromium.launch({
@@ -61,7 +61,7 @@ async function main() {
   });
   const page = await context.newPage();
   try {
-    await login(page, fx.user.email, fx.password || process.env.FRAPPE_E2E_PASSWORD || "admin");
+    await login(page, fx.user.email, fx.password || process.env.FRAPPE_E2E_PASSWORD);
 
     const reportUrl =
       `${BASE}/app/query-report/PM%20Balance%20Report` +
@@ -70,12 +70,12 @@ async function main() {
     await page.waitForTimeout(4000);
     evidence.screenshots.report = await shot(page, "01_balance_report");
     const bodyText = await page.locator("body").innerText();
-    evidence.scenarios.report_has_account_level = /Account-Level|Account GL Balance/i.test(
+    evidence.scenarios.report_has_account_level = /Closing Employee Party GL Outstanding|Reconciliation Difference|Available for Settlement|Total Settled/i.test(
       bodyText
     );
     assert(
       evidence.scenarios.report_has_account_level,
-      "Desk report should show Account GL Balance column"
+      "Desk report should show redesigned GL / funding columns"
     );
 
     const holderUrl = `${BASE}/app/pm-holder/${encodeURIComponent(fx.holder)}`;

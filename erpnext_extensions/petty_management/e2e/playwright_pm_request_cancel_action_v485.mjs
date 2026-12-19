@@ -56,20 +56,56 @@ async function openPmRequest(page, name) {
   await page.waitForTimeout(1500);
 }
 
-async function isCancelPmRequestVisible(page) {
+async function visibleActionsButtonPresent(page) {
   return page.evaluate(() => {
-    const roots = [document.querySelector(".page-head"), document.body].filter(Boolean);
-    for (const root of roots) {
-      const els = root.querySelectorAll("button, a, .btn");
-      for (const el of els) {
-        const t = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
-        if (/^Cancel PM Request$/i.test(t)) {
-          return true;
-        }
+    const btns = Array.from(document.querySelectorAll(".actions-btn-group button"));
+    return btns.some((el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+  });
+}
+
+async function openActionsMenu(page) {
+  const opened = await page.evaluate(() => {
+    const btns = Array.from(document.querySelectorAll(".actions-btn-group button"));
+    const visible = btns.find((el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    if (!visible) return false;
+    visible.click();
+    return true;
+  });
+  if (!opened) {
+    throw new Error("Visible Actions button not found");
+  }
+  await page.waitForTimeout(250);
+}
+
+async function isCancelPmRequestVisible(page) {
+  if (!(await visibleActionsButtonPresent(page))) {
+    return false;
+  }
+  await openActionsMenu(page);
+  const visible = await page.evaluate(() => {
+    const items = document.querySelectorAll(
+      ".actions-btn-group .dropdown-menu a, .actions-btn-group .dropdown-menu .dropdown-item, .actions-btn-group .dropdown-menu button, .es-menu .es-menu__item"
+    );
+    for (const el of items) {
+      const t = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+      if (/^Cancel PM Request$/i.test(t)) {
+        return true;
       }
     }
     return false;
   });
+  await page.keyboard.press("Escape").catch(() => null);
+  return visible;
 }
 
 async function genericCancelVisible(page) {
@@ -81,10 +117,30 @@ async function genericCancelVisible(page) {
 }
 
 async function clickCancelPmRequest(page) {
-  await page.getByRole("button", { name: /^Cancel PM Request$/i }).first().click({ timeout: 30000 });
+  await openActionsMenu(page);
+  const clicked = await page.evaluate(() => {
+    const items = document.querySelectorAll(
+      ".actions-btn-group .dropdown-menu.show .dropdown-item, .actions-btn-group .dropdown-menu .dropdown-item"
+    );
+    for (const el of items) {
+      const t = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+      if (/^Cancel PM Request$/i.test(t)) {
+        el.click();
+        return true;
+      }
+    }
+    return false;
+  });
+  if (!clicked) {
+    await page
+      .locator(".actions-btn-group .dropdown-menu .dropdown-item")
+      .filter({ hasText: /^Cancel PM Request$/i })
+      .first()
+      .click({ timeout: 30000 });
+  }
   const modal = page.locator(".modal-dialog:visible").first();
   await modal.waitFor({ timeout: 60000 });
-  await modal.locator("button.btn-primary").first().click();
+  await modal.locator("button.btn-modal-primary, button.btn-primary").first().click();
 }
 
 async function main() {
@@ -115,11 +171,25 @@ async function main() {
           "status",
           "workflow_state",
         ]);
+        await openPmRequest(page, visible.pm_request);
+        const cancelledForm = await page.evaluate(() => ({
+          name: window.cur_frm?.doc?.name || "",
+          docstatus: window.cur_frm?.doc?.docstatus,
+          status: window.cur_frm?.doc?.status || "",
+        }));
+        const cancelStillVisible = await isCancelPmRequestVisible(page);
         await shot(page, "02_after_cancel_success");
         results.push({
           test: "cancel_success",
-          pass: after.docstatus === 2 && after.status === "Cancelled",
+          pass:
+            after.docstatus === 2 &&
+            after.status === "Cancelled" &&
+            cancelledForm.docstatus === 2 &&
+            cancelledForm.status === "Cancelled" &&
+            cancelStillVisible === false,
           db: after,
+          form: cancelledForm,
+          cancelStillVisible,
         });
 
         const funded = benchExecute(
@@ -158,14 +228,45 @@ async function main() {
         const draftClr = benchExecute(
           "erpnext_extensions.petty_management.e2e.pm_request_cancel_action_v485_prep.prepare_cancel_action_hidden_draft_clearance"
         );
+        const reservationBefore = draftClr.reservation || {};
+        const peBefore = getDocumentState("Payment Entry", draftClr.payment_entry, ["docstatus"]);
+        results.push({
+          test: "reservation_blocks_pe_cancel",
+          pass:
+            draftClr.pe_cancel_blocked === true &&
+            Number(draftClr.pe_docstatus) === 1 &&
+            peBefore.docstatus === 1 &&
+            Number(reservationBefore.reserved || 0) >= 4999.99 &&
+            reservationBefore.clearance_exists === true,
+          pe_cancel_blocked: draftClr.pe_cancel_blocked,
+          pe_cancel_error: draftClr.pe_cancel_error,
+          reservation: reservationBefore,
+          payment_entry: peBefore,
+          cancel_blockers: draftClr.cancel_blockers,
+        });
         await login(page, draftClr.user.email, draftClr.user.password);
         await openPmRequest(page, draftClr.pm_request);
         const draftClrVisible = await isCancelPmRequestVisible(page);
         await shot(page, "05_draft_clearance_cancel_hidden");
         results.push({
           test: "cancel_hidden_draft_clearance",
-          pass: draftClrVisible === false,
+          pass: draftClrVisible === false && Number(reservationBefore.reserved || 0) >= 4999.99,
           draftClrVisible,
+          reservation: reservationBefore,
+        });
+        const cleanup = benchExecute(
+          "erpnext_extensions.petty_management.e2e.pm_request_cancel_action_v485_prep.cleanup_cancel_action_draft_clearance",
+          { pm_request: draftClr.pm_request, clearance: draftClr.clearance }
+        );
+        const peAfter = getDocumentState("Payment Entry", draftClr.payment_entry, ["docstatus"]);
+        results.push({
+          test: "draft_clearance_cleanup_releases_reservation",
+          pass:
+            cleanup.released === true &&
+            Number(cleanup.after?.reserved || 0) <= 0.01 &&
+            peAfter.docstatus === 1,
+          cleanup,
+          payment_entry: peAfter,
         });
       },
       {

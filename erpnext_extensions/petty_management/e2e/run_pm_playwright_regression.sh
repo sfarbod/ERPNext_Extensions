@@ -19,6 +19,10 @@ export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/home/frappe/.cache
 export FRAPPE_E2E_BASE_URL="${FRAPPE_E2E_BASE_URL:-http://development.localhost:8000}"
 export FRAPPE_E2E_SITE="${FRAPPE_E2E_SITE:-development.localhost}"
 export FRAPPE_BENCH_ROOT="${FRAPPE_BENCH_ROOT:-/workspace/development/frappe-bench}"
+if [[ -z "${FRAPPE_E2E_PASSWORD:-}" ]]; then
+  echo "FRAPPE_E2E_PASSWORD is required for Administrator Desk login; E2E does not rotate credentials." >&2
+  exit 4
+fi
 
 check_ulimit() {
   local current
@@ -60,7 +64,6 @@ SCRIPTS=(
   playwright_pm_request_finalize_v486.mjs
   playwright_pm_request_actions_visibility.mjs
   playwright_pm_multi_pe.mjs
-  playwright_pm_clearance_search_link_network_debug.mjs
   playwright_pm_clearance_settlement_lines_e2e.mjs
   playwright_pm_clearance_multi_approval.mjs
   playwright_pm_clearance_draft_pi_e2e.mjs
@@ -71,6 +74,7 @@ SCRIPTS=(
   playwright_pm_clearance_active_reservation_v555.mjs
   playwright_pm_clearance_request_eligibility_v5632.mjs
   playwright_pm_balance_report_v5822.mjs
+  playwright_pm_holder_employee_party_gl_v5825.mjs
   playwright_pm_request_multi_approval.mjs
 
   playwright_pm_request_list_permission.mjs
