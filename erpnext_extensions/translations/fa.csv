@@ -116,3 +116,7 @@ Facility Remaining Principal,مانده اصل
 Facility Remaining Profit,مانده فرع
 Facility Remaining Total,مانده کل
 Facility Maturity Date,تاریخ سررسید وام
+Receipt From Date,از تاریخ دریافت
+Receipt To Date,تا تاریخ دریافت
+Transaction From Date,از تاریخ تراکنش
+Transaction To Date,تا تاریخ تراکنش

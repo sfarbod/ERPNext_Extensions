@@ -1,10 +1,11 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
 # License: MIT
 
-"""Facility Balance Query Report (v5.7.49).
+"""Facility Balance Query Report (v5.8.27).
 
-Read-only. Source of truth: Facility contract amounts + opening paid fields +
-submitted Facility Repayment rows (not GL).
+Read-only. Facility inclusion uses the confirmed receipt date.
+Financial columns use opening paid fields + submitted Facility Repayment rows
+posted in the reporting period (not GL, not scheduled installments).
 """
 
 from __future__ import annotations
@@ -18,6 +19,10 @@ from frappe import _
 from frappe.utils import flt, getdate
 
 from erpnext_extensions.facility_management.facility_monetary import parse_facility_amount
+from erpnext_extensions.facility_management.facility_receipt_date import (
+	batch_confirmed_receipt_dates,
+	receipt_date_in_period,
+)
 from erpnext_extensions.facility_management.facility_report_filters import apply_facility_filters_to_sql
 
 _MONEY_EPS = Decimal("0.000000001")
@@ -158,6 +163,7 @@ def get_data(filters):
 		SELECT
 			name,
 			facility_name,
+			company,
 			principal_amount,
 			profit_amount,
 			opening_paid_principal_amount,
@@ -165,7 +171,9 @@ def get_data(filters):
 			maturity_date,
 			status,
 			is_opening_facility,
-			installment_count
+			installment_count,
+			receive_date,
+			receipt_journal_entry
 		FROM `tabFacility`
 		WHERE {" AND ".join(conditions)}
 		ORDER BY name
@@ -175,6 +183,18 @@ def get_data(filters):
 	)
 	if not facilities:
 		return []
+
+	# Inclusion is by confirmed receipt date when a reporting period is set.
+	# Opening / remaining / period-paid columns still use repayment posting dates.
+	if from_date or to_date:
+		receipt_dates = batch_confirmed_receipt_dates(facilities)
+		facilities = [
+			fac
+			for fac in facilities
+			if receipt_date_in_period(receipt_dates.get(fac.name), from_date, to_date)
+		]
+		if not facilities:
+			return []
 
 	names = [r.name for r in facilities]
 	repay_agg = _batch_repayment_aggregates(names, from_date=from_date, to_date=to_date)

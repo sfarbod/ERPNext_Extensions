@@ -39,12 +39,12 @@ frappe.query_reports["Facility Balance"] = {
 		},
 		{
 			fieldname: "from_date",
-			label: __("From Date"),
+			label: __("Receipt From Date"),
 			fieldtype: "Date",
 		},
 		{
 			fieldname: "to_date",
-			label: __("To Date"),
+			label: __("Receipt To Date"),
 			fieldtype: "Date",
 			default: frappe.datetime.get_today(),
 		},
@@ -53,6 +53,7 @@ frappe.query_reports["Facility Balance"] = {
 			fieldname: "as_on_date",
 			label: __("As On Date"),
 			fieldtype: "Date",
+			hidden: 1,
 		},
 	],
 };

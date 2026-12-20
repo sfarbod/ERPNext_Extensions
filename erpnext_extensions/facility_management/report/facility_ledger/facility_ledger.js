@@ -27,12 +27,12 @@ frappe.query_reports["Facility Ledger"] = {
 		},
 		{
 			fieldname: "from_date",
-			label: __("From Date"),
+			label: __("Transaction From Date"),
 			fieldtype: "Date",
 		},
 		{
 			fieldname: "to_date",
-			label: __("To Date"),
+			label: __("Transaction To Date"),
 			fieldtype: "Date",
 			default: frappe.datetime.get_today(),
 		},
