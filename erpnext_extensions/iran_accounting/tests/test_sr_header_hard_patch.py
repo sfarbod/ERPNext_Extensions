@@ -30,6 +30,17 @@ class TestSrHeaderHardPatch(unittest.TestCase):
 		from erpnext.stock.doctype.stock_reconciliation.stock_reconciliation import StockReconciliation
 
 		self.assertTrue(getattr(StockReconciliation, "_iran_patched_set_total", False))
+		self.assertTrue(getattr(StockReconciliation, "_iran_patched_ledger_row_sync", False))
+		self.assertTrue(callable(getattr(StockReconciliation, "_iran_original_set_row_values_from_ledger", None)))
+		self.assertTrue(
+			callable(
+				getattr(
+					StockReconciliation,
+					"_iran_original_recalculate_difference_amount_from_ledger",
+					None,
+				)
+			)
+		)
 
 	def test_sr_header_equals_sum_amount_difference(self):
 		item = ensure_test_item(self.company, prefix="IA-HARD-HDR")

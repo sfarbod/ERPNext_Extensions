@@ -95,6 +95,7 @@ class TestJobCardComponentReturnV542(unittest.TestCase):
 		apply_iran()
 		apply_patch()
 		frappe.set_user("Administrator")
+		cls._orig_get_value = frappe.db.get_value
 
 	def test_N04_manual_wo_only_not_jc_return(self):
 		se = _se(job_card=None)
@@ -171,7 +172,8 @@ class TestJobCardComponentReturnV542(unittest.TestCase):
 			),
 		):
 			gv.side_effect = self._gv_side_effect()
-			se = _se(items=[_row(qty=10.001, transfer_qty=10.001)])
+			# Qty precision on this site is 2; 10.001 rounds to 10.00 and is not over-return.
+			se = _se(items=[_row(qty=11, transfer_qty=11)])
 			d = decide_work_order_status_bypass(se)
 			self.assertFalse(d.allow)
 			self.assertEqual(d.code, "OVER_RETURN")
@@ -377,7 +379,32 @@ class TestJobCardComponentReturnV542(unittest.TestCase):
 			self.assertEqual(d.code, "WO_MISMATCH")
 
 	def test_N35_patch_fingerprint_enabled(self):
-		self.assertTrue(bypass_enabled(), "bypass must be enabled on ERPNext 16.51 fingerprint")
+		import erpnext
+
+		from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
+			major_minor,
+			source_sha256,
+		)
+		from erpnext_extensions.stock_extensions.job_card_component_return.patch import (
+			_SUPPORTED_ERPNEXT_MINOR,
+			_SUPPORTED_METHOD_SHA256,
+		)
+
+		erp_mm = major_minor(erpnext.__version__)
+		from erpnext.stock.doctype.stock_entry.stock_entry import StockEntry
+
+		core = getattr(StockEntry, "_ee_jc_component_return_original", None) or (
+			StockEntry.validate_work_order_status_for_return
+		)
+		digest = source_sha256(core)
+		supported = erp_mm in _SUPPORTED_ERPNEXT_MINOR and digest in _SUPPORTED_METHOD_SHA256
+		if supported:
+			self.assertTrue(bypass_enabled(), "bypass must be enabled on allow-listed Core")
+		else:
+			self.assertFalse(
+				bypass_enabled(),
+				"bypass must stay fail-closed on unsupported Core fingerprint/version",
+			)
 
 	def test_N30_idempotent_decide(self):
 		with (
@@ -413,7 +440,26 @@ class TestJobCardComponentReturnV542(unittest.TestCase):
 		wo_status="In Process",
 		wo_docstatus=1,
 	):
-		def _inner(doctype, name, fieldname=None, as_dict=False, **kwargs):
+		orig_get_value = TestJobCardComponentReturnV542._orig_get_value
+
+		def _inner(doctype=None, name=None, fieldname=None, as_dict=False, **kwargs):
+			# Frappe 16.67 Meta.load_from_db calls get_value with keywords
+			# (doctype=, filters=, fieldname=, as_dict=). Fall through for any
+			# DocType this mock does not stub.
+			if doctype is None:
+				doctype = kwargs.get("doctype")
+			if name is None:
+				name = kwargs.get("filters", kwargs.get("name"))
+			if "fieldname" in kwargs and fieldname is None:
+				fieldname = kwargs.get("fieldname")
+			if kwargs.get("as_dict"):
+				as_dict = True
+			if doctype not in ("Job Card", "Work Order"):
+				return orig_get_value(
+					doctype, name, fieldname, as_dict=as_dict, **{
+						k: v for k, v in kwargs.items() if k not in ("doctype", "filters", "name", "fieldname", "as_dict")
+					}
+				)
 			if doctype == "Job Card":
 				data = frappe._dict(
 					name=name,
@@ -444,6 +490,17 @@ class TestCanaryPOJOB10492(unittest.TestCase):
 		frappe.set_user("Administrator")
 		if not frappe.db.exists("Job Card", CANARY_JC):
 			raise unittest.SkipTest(f"{CANARY_JC} missing")
+		jc_status = frappe.db.get_value("Job Card", CANARY_JC, "status")
+		if jc_status in ("Completed", "Closed", "Cancelled"):
+			raise unittest.SkipTest(
+				f"{CANARY_JC} live status is {jc_status}; canary requires an active Job Card"
+			)
+		rmap = get_returnable_by_item_batch(CANARY_JC)
+		rec = rmap.get((CANARY_ITEM, CANARY_BATCH)) or {}
+		if flt(rec.get("returnable")) <= 0:
+			raise unittest.SkipTest(
+				f"{CANARY_JC} / {CANARY_ITEM} has no returnable WIP on this site"
+			)
 
 	def test_N31_N32_secondary_unchanged(self):
 		row = frappe.db.get_value(

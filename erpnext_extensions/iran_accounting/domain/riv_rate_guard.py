@@ -387,6 +387,7 @@ _SUPPORTED_ERPNEXT_MINOR = frozenset(
 		"16.61",
 		"16.62",
 		"16.63",
+		"16.64",
 	}
 )
 _SUPPORTED_FRAPPE_MINOR = frozenset(
@@ -408,6 +409,8 @@ _SUPPORTED_FRAPPE_MINOR = frozenset(
 		"16.63",
 		"16.64",
 		"16.65",
+		"16.66",
+		"16.67",
 	}
 )
 
@@ -432,6 +435,8 @@ _SUPPORTED_FRAPPE_MINOR = frozenset(
 # 16.55–16.59 not allow-listed.
 # ERPNext 16.61–16.63 / Frappe 16.61–16.65: guarded RIV bodies identical to
 # 16.60.0 fingerprints (revalidated on live ERPNext 16.63.0 / Frappe 16.65.0).
+# ERPNext 16.64.0 / Frappe 16.66–16.67: update_rate / recalculate fingerprints
+# identical to 16.60.0 (revalidated on live ERPNext 16.64.0 / Frappe 16.67.1).
 _FN_FINGERPRINTS = {
 	"update_rate_on_stock_entry": {
 		"signature": "(self, sle, outgoing_rate)",

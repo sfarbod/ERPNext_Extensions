@@ -5,7 +5,7 @@ from __future__ import annotations
 import erpnext
 import frappe
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
-from frappe.utils import cint, flt, nowtime, random_string, today
+from frappe.utils import cint, flt, getdate, nowtime, random_string, today
 
 from erpnext_extensions.iran_accounting.validation import fetch_gl_rows, fetch_sle_rows
 
@@ -57,11 +57,9 @@ def _create_stock_reconciliation(**args):
 				"Account", {"account_type": "Stock Adjustment", "company": sr.company}, "name"
 			)
 		)
-	sr.cost_center = args.cost_center or frappe.get_cached_value("Company", sr.company, "cost_center")
-	if not sr.cost_center:
-		sr.cost_center = frappe.db.get_value(
-			"Cost Center", {"company": sr.company, "is_group": 0}, "name", order_by="creation asc"
-		)
+	sr.cost_center = args.cost_center or get_cost_center(sr.company)
+	if sr.meta.has_field("department") and not sr.get("department"):
+		sr.department = args.department or get_department(sr.company)
 	if sr.purpose == "Opening Stock":
 		sr.difference_account = sr.expense_account
 	sr.append(
@@ -88,6 +86,26 @@ def get_irr_company(preferred: str | None = None) -> str:
 	if not name:
 		raise frappe.ValidationError("No IRR company on site")
 	return name
+
+
+def get_cost_center(company: str) -> str | None:
+	"""Company default cost center, or the first leaf cost center for restore sites."""
+	cc = frappe.get_cached_value("Company", company, "cost_center")
+	if cc:
+		return cc
+	return frappe.db.get_value(
+		"Cost Center", {"company": company, "is_group": 0}, "name", order_by="creation asc"
+	)
+
+
+def get_department(company: str) -> str | None:
+	"""First company Department, used when Accounting Dimension Department is mandatory."""
+	filters: dict = {"company": company}
+	if frappe.get_meta("Department").has_field("disabled"):
+		filters["disabled"] = 0
+	if frappe.get_meta("Department").has_field("is_group"):
+		filters["is_group"] = 0
+	return frappe.db.get_value("Department", filters, "name", order_by="creation asc")
 
 
 def get_warehouse(company: str) -> str:
@@ -153,11 +171,7 @@ def apply_stock_entry_site_defaults(doc) -> None:
 		dept = frappe.db.get_value("Department", {"company": doc.company}, "name")
 		if dept:
 			doc.department = dept
-	default_cc = frappe.get_cached_value("Company", doc.company, "cost_center")
-	if not default_cc:
-		default_cc = frappe.db.get_value(
-			"Cost Center", {"company": doc.company, "is_group": 0}, "name", order_by="creation asc"
-		)
+	default_cc = get_cost_center(doc.company)
 	for row in doc.get("items") or []:
 		if row_meta.has_field("department") and not row.get("department"):
 			row.department = doc.get("department")
@@ -309,15 +323,42 @@ def ensure_company_fiscal_years(company: str) -> None:
 	"""
 	if not company:
 		return
-	years = frappe.get_all("Fiscal Year", filters={"disabled": 0}, pluck="name")
+	years = frappe.get_all(
+		"Fiscal Year",
+		filters={"disabled": 0},
+		fields=["name", "year_start_date", "year_end_date"],
+	)
+	# Years already exclusive to this company (or global with no company rows).
+	linked = []
+	for year in years:
+		companies = frappe.db.sql_list(
+			"select company from `tabFiscal Year Company` where parent=%s", year.name
+		)
+		if not companies or company in companies:
+			linked.append(year)
+
 	changed = False
 	for year in years:
 		exists = frappe.db.exists("Fiscal Year Company", {"parent": year, "company": company})
 		if exists:
 			continue
-		fy = frappe.get_doc("Fiscal Year", year)
+		# Skip ERPNext test Gregorian years that overlap a Jalali year already
+		# linked to this company (e.g. 1405 vs _Test Fiscal Year 2027).
+		overlaps = False
+		for other in linked:
+			if other.name == year.name:
+				continue
+			if getdate(year.year_start_date) <= getdate(other.year_end_date) and getdate(
+				year.year_end_date
+			) >= getdate(other.year_start_date):
+				overlaps = True
+				break
+		if overlaps:
+			continue
+		fy = frappe.get_doc("Fiscal Year", year.name)
 		fy.append("companies", {"company": company})
 		fy.save(ignore_permissions=True)
+		linked.append(year)
 		changed = True
 	if changed:
 		frappe.cache().hdel("fiscal_years", company)

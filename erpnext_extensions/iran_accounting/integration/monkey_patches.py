@@ -68,7 +68,7 @@ def apply_monkey_patches():
 	_patch_fa_pr_gl_amount_difference()
 	# Idempotent: Core get_reposting_data must not JSONDecodeError on empty/shared files.
 	_patch_reposting_data_json_safety()
-	# Idempotent: GL make_entry must forward from_reversal (ERPNext 16.54+ / 16.60).
+	# Idempotent: GL make_entry must forward from_reversal (ERPNext 16.54+ / 16.60–16.64).
 	# Rebind on every apply so long-lived workers pick up the corrective wrapper.
 	_patch_general_ledger()
 	# RIV bootstrap: do NOT wrap execute_reposting_entry with a nested function.
@@ -686,9 +686,36 @@ def _patch_stock_reconciliation():
 
 	from erpnext_extensions.iran_accounting.domain.stock_reconciliation_erpnext import (
 		patched_calculate_difference_amount,
+		patched_recalculate_difference_amount_from_ledger,
 		patched_remove_items_with_no_change,
+		patched_set_row_values_from_ledger,
 		patched_set_total_qty_and_amount,
 	)
+
+	# Idempotent even when header patches were installed on a previous apply().
+	# RIV on ERPNext 16.60–16.64 rewrites SR rows via set_row_values_from_ledger
+	# before GL rebuild; IRR integer truth must be restored at that point.
+	if not getattr(StockReconciliation, "_iran_patched_ledger_row_sync", None):
+		if callable(getattr(StockReconciliation, "set_row_values_from_ledger", None)) and callable(
+			getattr(StockReconciliation, "recalculate_difference_amount_from_ledger", None)
+		):
+			StockReconciliation._iran_original_set_row_values_from_ledger = (
+				StockReconciliation.set_row_values_from_ledger
+			)
+			StockReconciliation._iran_original_recalculate_difference_amount_from_ledger = (
+				StockReconciliation.recalculate_difference_amount_from_ledger
+			)
+			StockReconciliation.set_row_values_from_ledger = patched_set_row_values_from_ledger
+			StockReconciliation.recalculate_difference_amount_from_ledger = (
+				patched_recalculate_difference_amount_from_ledger
+			)
+			StockReconciliation._iran_patched_ledger_row_sync = True
+		else:
+			frappe.logger("erpnext_extensions.iran_accounting").warning(
+				"IRR SR ledger-row sync skipped: Core set_row_values_from_ledger / "
+				"recalculate_difference_amount_from_ledger missing"
+			)
+			StockReconciliation._iran_patched_ledger_row_sync = True
 
 	if getattr(StockReconciliation, "_iran_patched_set_total", None):
 		return
@@ -1074,17 +1101,18 @@ def _bind_iran_general_ledger_entry_filters(gl):
 
 
 # Fail-closed fingerprint of vanilla general_ledger.make_entry.
-# Primary: ERPNext 16.54.0–16.60.x (keyword-only from_reversal).
+# Primary: ERPNext 16.54.0–16.64.0 (keyword-only from_reversal; body identical
+# on 16.60.0 and live 16.64.0 — revalidated against tagged sources).
 # Alternate: ERPNext ≤16.53.x (no from_reversal) — still allow-listed for
 # previously supported minors on the RIV/UVR version table.
 _MAKE_ENTRY_FINGERPRINT = {
 	"signatures": (
-		# ERPNext 16.54.0+ / 16.60.x
+		# ERPNext 16.54.0+ / 16.60.x–16.64.0
 		"(args, adv_adj, update_outstanding, from_repost=False, *, from_reversal=False)",
 		# ERPNext ≤16.53.x
 		"(args, adv_adj, update_outstanding, from_repost=False)",
 	),
-	# ERPNext 16.54.0–16.60.0 (sets gle.flags.from_reversal)
+	# ERPNext 16.54.0–16.64.0 (sets gle.flags.from_reversal)
 	"source_sha256": "60cc26d9e2b3905c368fdbc438ae420f4767a0442251ab7efa8e5a92714e078b",
 	"source_sha256_alternates": (
 		# ERPNext ≤16.53.0 (no from_reversal)
