@@ -85,7 +85,12 @@ class TestFacilityBalanceReportV5749(unittest.TestCase):
 			(self.company,),
 		)[0][0]
 		to_date = getdate(today())
-		from_date = add_days(to_date, -120)
+		# v5.8.27 includes Facilities by confirmed receipt date; keep the Facility
+		# inside the window so this identity check still runs.
+		receipt = frappe.db.get_value("Facility", name, "receive_date")
+		from_date = getdate(receipt) if receipt else add_days(to_date, -120)
+		if from_date > to_date:
+			from_date = to_date
 		row = get_data(
 			{"company": self.company, "facility": name, "from_date": from_date, "to_date": to_date}
 		)[0]

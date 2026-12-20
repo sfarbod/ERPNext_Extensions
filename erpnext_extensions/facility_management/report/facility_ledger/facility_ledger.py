@@ -1,12 +1,19 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
 # License: MIT
 
+"""Facility Ledger Query Report (v5.8.27).
+
+Transaction-level movements for one selected Facility.
+from_date / to_date filter movement posting dates, not Facility receipt inclusion.
+"""
+
 from __future__ import annotations
 
 import frappe
 from frappe import _
 from frappe.utils import flt, getdate
 
+from erpnext_extensions.facility_management.facility_receipt_date import confirmed_receipt_date_for_doc
 from erpnext_extensions.facility_management.facility_report_filters import resolve_ledger_facility
 
 
@@ -66,6 +73,21 @@ def get_columns():
 	]
 
 
+def _repayment_sums_before(facility: str, from_date):
+	row = frappe.db.sql(
+		"""
+		SELECT
+			COALESCE(SUM(principal_amount), 0) AS principal_amount,
+			COALESCE(SUM(profit_amount), 0) AS profit_amount
+		FROM `tabFacility Repayment`
+		WHERE facility = %s AND docstatus = 1 AND posting_date < %s
+		""",
+		(facility, from_date),
+		as_dict=True,
+	)[0]
+	return flt(row.principal_amount), flt(row.profit_amount)
+
+
 def get_ledger_rows(filters):
 	facility = filters.facility
 	fac = frappe.get_doc("Facility", facility)
@@ -73,7 +95,13 @@ def get_ledger_rows(filters):
 	facility_type = fac.facility_type
 	if fac.company != filters.company:
 		frappe.throw(_("Facility does not belong to the selected company."))
-	from_date = getdate(filters.get("from_date") or fac.contract_date or "2000-01-01")
+
+	receipt_date = confirmed_receipt_date_for_doc(fac)
+	# Default the window start to the confirmed receipt date when available.
+	# contract_date is only a last-resort display default, never a receipt substitute
+	# for Facility Balance inclusion.
+	default_from = receipt_date or fac.receive_date or fac.contract_date or "2000-01-01"
+	from_date = getdate(filters.get("from_date") or default_from)
 	to_date = getdate(filters.get("to_date") or frappe.utils.today())
 
 	data = []
@@ -86,11 +114,22 @@ def get_ledger_rows(filters):
 		or flt(fac.opening_paid_profit_amount)
 		or flt(fac.opening_paid_penalty_amount)
 	)
-	opening_date = getdate(fac.contract_date or fac.receive_date or from_date)
+	opening_date = getdate(receipt_date or fac.receive_date or fac.contract_date or from_date)
+	op = flt(fac.opening_paid_principal_amount)
+	opf = flt(fac.opening_paid_profit_amount)
+	opp = flt(fac.opening_paid_penalty_amount)
+
+	# Carry forward opening paid amounts that occurred before the window so
+	# remaining balances stay reconcilable with Facility Balance.
+	if show_opening and opening_date < from_date and opening_date <= to_date:
+		running_p -= op
+		running_pr -= opf
+
+	before_p, before_pr = _repayment_sums_before(facility, from_date)
+	running_p -= before_p
+	running_pr -= before_pr
+
 	if show_opening and opening_date <= to_date and opening_date >= from_date:
-		op = flt(fac.opening_paid_principal_amount)
-		opf = flt(fac.opening_paid_profit_amount)
-		opp = flt(fac.opening_paid_penalty_amount)
 		running_p -= op
 		running_pr -= opf
 		data.append(
