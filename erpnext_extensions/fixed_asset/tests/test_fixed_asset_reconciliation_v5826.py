@@ -120,7 +120,7 @@ class TestFixedAssetReconciliationReport(unittest.TestCase):
 		frappe.set_user("Administrator")
 
 	def test_00_version(self):
-		self.assertEqual(__version__, "5.8.27")
+		self.assertEqual(__version__, "5.8.28")
 
 	def test_03b_opening_assets_not_active_missing_acquisitions(self):
 		_cols, data, _msg, _chart, _summary = execute(_filters(exception_type=ET2))

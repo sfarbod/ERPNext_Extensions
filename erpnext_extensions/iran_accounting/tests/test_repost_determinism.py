@@ -15,6 +15,8 @@ from erpnext_extensions.iran_accounting.e2e_bootstrap import (
 	enable_perpetual_inventory,
 	ensure_test_item,
 	fractional_uom,
+	get_cost_center,
+	get_department,
 	get_irr_company,
 	get_warehouse,
 	submit_material_receipt,
@@ -81,7 +83,9 @@ class TestRepostItemDoesNotBreakDeterminism(unittest.TestCase):
 		sr.company = self.company
 		sr.purpose = "Stock Reconciliation"
 		sr.expense_account = frappe.get_cached_value("Company", self.company, "stock_adjustment_account")
-		sr.cost_center = frappe.get_cached_value("Company", self.company, "cost_center")
+		sr.cost_center = get_cost_center(self.company)
+		if sr.meta.has_field("department") and not sr.get("department"):
+			sr.department = get_department(self.company)
 		sr.append(
 			"items",
 			{
@@ -103,3 +107,12 @@ class TestRepostItemDoesNotBreakDeterminism(unittest.TestCase):
 		after = snapshot_stock_reconciliation_determinism(sr.name, self.company)
 		self.assertEqual(after["difference_amount"], before["difference_amount"])
 		self.assertEqual(after["gl_magnitude"], before["gl_magnitude"])
+		from erpnext_extensions.iran_accounting.domain.currency import round_row_amount
+
+		sr.reload()
+		row = sr.items[0]
+		self.assertEqual(flt(row.amount), flt(round_row_amount(row.qty, row.valuation_rate, "IRR")))
+		self.assertEqual(flt(row.amount), flt(int(flt(row.amount))))
+		self.assertEqual(flt(row.current_amount), flt(int(flt(row.current_amount))))
+		self.assertEqual(flt(row.amount_difference), flt(row.amount) - flt(row.current_amount))
+		self.assertTrue(after["gl_magnitude"], "RIV must leave replacement GL entries")

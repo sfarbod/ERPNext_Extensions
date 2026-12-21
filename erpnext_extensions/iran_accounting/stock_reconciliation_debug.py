@@ -17,6 +17,7 @@ from erpnext_extensions.iran_accounting.rounding import (
 	get_company_currency,
 	is_irr_company,
 )
+from erpnext_extensions.iran_accounting.e2e_bootstrap import get_cost_center, get_department
 from erpnext_extensions.iran_accounting.stock_ledger_report import (
 	default_stock_ledger_filters,
 	monetary_fieldnames_from_columns,
@@ -81,7 +82,9 @@ def _create_opening_sr(
 		{"company": company, "account_type": "Temporary", "is_group": 0},
 		"name",
 	)
-	sr.cost_center = frappe.get_cached_value("Company", company, "cost_center")
+	sr.cost_center = get_cost_center(company)
+	if sr.meta.has_field("department") and not sr.get("department"):
+		sr.department = get_department(company)
 	sr.difference_account = sr.expense_account
 	row = {
 		"item_code": item_code,

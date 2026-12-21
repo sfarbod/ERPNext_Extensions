@@ -128,7 +128,7 @@ class TestFacilityBalanceReceiptFilterV5827(unittest.TestCase):
 		return {r["facility"] for r in balance_get_data(filters)}
 
 	def test_version(self):
-		self.assertEqual(__version__, "5.8.27")
+		self.assertEqual(__version__, "5.8.28")
 
 	def test_url_to_date_excludes_unconfirmed_draft(self):
 		"""Reproduce the reported URL: company + to_date only."""

@@ -31,12 +31,9 @@ def _expense_account(company: str) -> str:
 
 
 def _cost_center(company: str) -> str:
-	cc = frappe.get_cached_value("Company", company, "cost_center")
-	if cc:
-		return cc
-	return frappe.db.get_value(
-		"Cost Center", {"company": company, "is_group": 0}, "name", order_by="creation asc"
-	)
+	from erpnext_extensions.iran_accounting.e2e_bootstrap import get_cost_center
+
+	return get_cost_center(company)
 
 
 def _uom(item: str) -> str:
