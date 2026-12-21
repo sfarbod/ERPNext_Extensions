@@ -21,6 +21,9 @@ from hrms.payroll.doctype.salary_slip.salary_slip import (
 from erpnext_extensions.extentionhrms.payroll.exclusive_relieving import (
 	exclusive_payable_end_date,
 )
+from erpnext_extensions.extentionhrms.payroll.other_paid_leave_payment_days import (
+	payment_days_after_other_paid_leave,
+)
 
 
 class SalarySlipExclusiveRelieving:
@@ -44,6 +47,22 @@ class SalarySlipExclusiveRelieving:
 
 		payment_days = super().get_payment_days(include_holidays_in_total_working_days)
 		return max(0, flt(payment_days))
+
+	def get_working_days_details(self, lwp=None, for_preview=0, lwp_days_corrected=None):
+		"""Keep HRMS LWP/absent math, then subtract other paid leave from payment_days.
+
+		``custom_other_paid_leave_days`` is not unpaid leave: ``leave_without_pay``
+		is left exactly as the parent calculation set it.
+		"""
+		super().get_working_days_details(
+			lwp=lwp, for_preview=for_preview, lwp_days_corrected=lwp_days_corrected
+		)
+		if for_preview:
+			return
+
+		self.payment_days = payment_days_after_other_paid_leave(
+			self.payment_days, self.get("custom_other_paid_leave_days")
+		)
 
 	def _get_days_outside_period(
 		self,
