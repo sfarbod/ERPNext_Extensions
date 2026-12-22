@@ -40,6 +40,10 @@ def ensure_depreciation_schedule_je_link(doc, method=None):
 		posting = getdate(doc.posting_date)
 		je_amt = to_depr_amount(je_row.debit)
 
+		# One submitted Depreciation Entry must represent at most one schedule row.
+		if any(getattr(r, "journal_entry", None) == doc.name for r in (depr_schedule or [])):
+			return
+
 		for schedule_row in depr_schedule or []:
 			if schedule_row.journal_entry:
 				if schedule_row.journal_entry == doc.name:
@@ -55,6 +59,9 @@ def ensure_depreciation_schedule_je_link(doc, method=None):
 			return
 
 		# Date-unique fallback: if exactly one unlinked row shares posting date, link it.
+		# Never attach a Journal Entry that another schedule row already references.
+		if any(getattr(r, "journal_entry", None) == doc.name for r in (depr_schedule or [])):
+			return
 		candidates = [
 			r
 			for r in (depr_schedule or [])

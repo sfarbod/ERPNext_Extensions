@@ -75,6 +75,14 @@ def resolve_existing_je_for_row(asset_name: str, schedule_row, company: str | No
 			).format(asset_name, len(existing), schedule_row.schedule_date, ", ".join(existing))
 		)
 	je_name = existing[0]
+	parent = getattr(schedule_row, "parent", None)
+	if parent and frappe.db.exists(
+		"Depreciation Schedule",
+		{"parent": parent, "journal_entry": je_name, "name": ["!=", schedule_row.name]},
+	):
+		# Another row on this schedule already represents the posted JE.
+		# Do not attach the same Journal Entry to a second inconsistent row.
+		return je_name
 	link_schedule_row_to_je(schedule_row.name, je_name)
 	return je_name
 
