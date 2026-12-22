@@ -12,13 +12,16 @@ LOCKED (v5.3.29):
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import frappe
 from frappe import _
-from frappe.utils import flt
 
-from erpnext_extensions.asset_usage_depreciation.services.accounting_amounts import to_depr_amount
+from erpnext_extensions.asset_usage_depreciation.services.accounting_amounts import (
+	as_money_decimal,
+	to_depr_amount,
+)
 from erpnext_extensions.iran_accounting.domain.currency import get_company_currency, is_irr_currency
 
 
@@ -40,13 +43,15 @@ def authoritative_depreciable_total(asset_doc, fb_row) -> int:
 	At inception ``value_after_depreciation == net_purchase - opening``, so this
 	equals the historical ``net_purchase - opening - salvage`` identity.
 	"""
-	raw = flt(fb_row.value_after_depreciation) - flt(fb_row.expected_value_after_useful_life)
+	raw = as_money_decimal(fb_row.value_after_depreciation) - as_money_decimal(
+		fb_row.expected_value_after_useful_life
+	)
 	return to_depr_amount(raw)
 
 
 def is_whole_irr_amount(value: Any) -> bool:
-	amount = flt(value)
-	return abs(amount - to_depr_amount(amount)) < 1e-9
+	amount = as_money_decimal(value)
+	return amount == Decimal(to_depr_amount(amount))
 
 
 def normalize_full_schedule_amounts(
@@ -80,12 +85,24 @@ def normalize_full_schedule_amounts(
 			running += amt
 		final_amt = total - running
 		if final_amt < 0:
-			frappe.throw(
-				_(
-					"Life-final balancing installment would be negative ({0}). "
-					"Check schedule economics / salvage."
-				).format(final_amt)
-			)
+			# Independent HALF_UP rounding can overshoot by a few rials.
+			# Absorb the residual backward from the last non-final row so the
+			# life-final installment stays non-negative and the total is preserved.
+			deficit = -final_amt
+			for i in range(n - 2, -1, -1):
+				if deficit <= 0:
+					break
+				reducible = min(deficit, int(rows[i]["depreciation_amount"]))
+				rows[i]["depreciation_amount"] = int(rows[i]["depreciation_amount"]) - reducible
+				deficit -= reducible
+			final_amt = 0 if deficit == 0 else total - sum(int(r["depreciation_amount"]) for r in rows[:-1])
+			if final_amt < 0:
+				frappe.throw(
+					_(
+						"Life-final balancing installment would be negative ({0}). "
+						"Check schedule economics / salvage."
+					).format(final_amt)
+				)
 		# final_amt is integer by construction (int - int)
 		rows[n - 1]["depreciation_amount"] = int(final_amt)
 
@@ -146,7 +163,20 @@ def normalize_unposted_tail(
 			running += amt
 		final_amt = target - running
 		if final_amt < 0:
-			frappe.throw(_("Salvage / residual balancing produced a negative depreciation amount."))
+			# Independent HALF_UP rounding of earlier unposted rows can overshoot
+			# the remaining whole-IRR budget by a few rials. Absorb that residual
+			# backward so the life-final unposted row stays non-negative.
+			deficit = -final_amt
+			for row in reversed(unposted[:-1]):
+				if deficit <= 0:
+					break
+				reducible = min(deficit, int(row["depreciation_amount"]))
+				row["depreciation_amount"] = int(row["depreciation_amount"]) - reducible
+				deficit -= reducible
+			running = sum(int(row["depreciation_amount"]) for row in unposted[:-1])
+			final_amt = target - running
+			if final_amt < 0:
+				frappe.throw(_("Salvage / residual balancing produced a negative depreciation amount."))
 		unposted[-1]["depreciation_amount"] = int(final_amt)
 
 	_recompute_accumulated(rows, opening_accumulated)
@@ -160,15 +190,53 @@ def normalize_unposted_tail(
 	return rows
 
 
+def posted_depreciation_debit(journal_entry: str | None, asset: str | None) -> int | None:
+	"""Return the submitted depreciation debit for Asset on a Journal Entry."""
+	if not journal_entry or not asset:
+		return None
+	if not frappe.db.exists("Journal Entry", journal_entry):
+		return None
+	if frappe.db.get_value("Journal Entry", journal_entry, "docstatus") != 1:
+		return None
+	rows = frappe.db.sql(
+		"""
+		select jea.debit
+		from `tabJournal Entry Account` jea
+		inner join `tabAccount` acc on acc.name = jea.account
+		where jea.parent = %s
+		  and jea.reference_type = 'Asset'
+		  and jea.reference_name = %s
+		  and ifnull(jea.debit, 0) > 0
+		  and acc.root_type = 'Expense'
+		""",
+		(journal_entry, asset),
+	)
+	if not rows:
+		return None
+	total = Decimal("0")
+	for (debit,) in rows:
+		total += as_money_decimal(debit)
+	return to_depr_amount(total)
+
+
+def align_posted_rows_to_journal_entries(rows: list[dict[str, Any]], asset: str | None) -> None:
+	"""Set posted IRR schedule amounts to the submitted Journal Entry debit."""
+	for row in rows:
+		je_name = row.get("journal_entry")
+		if not je_name:
+			continue
+		posted = posted_depreciation_debit(je_name, asset)
+		if posted is None:
+			# Keep a whole-IRR posted amount when the Journal Entry cannot be read.
+			row["depreciation_amount"] = to_depr_amount(row.get("depreciation_amount"))
+			continue
+		row["depreciation_amount"] = posted
+
+
 def _recompute_accumulated(rows: list[dict[str, Any]], opening_accumulated: float | int) -> None:
 	accum = to_depr_amount(opening_accumulated)
 	for row in rows:
-		if row.get("journal_entry") and row.get("accumulated_depreciation_amount") is not None:
-			# Preserve posted accounting history when an explicit accum is provided
-			accum = to_depr_amount(row["accumulated_depreciation_amount"])
-			row["accumulated_depreciation_amount"] = accum
-			continue
-		accum = to_depr_amount(accum + to_depr_amount(row.get("depreciation_amount")))
+		accum = accum + to_depr_amount(row.get("depreciation_amount"))
 		row["accumulated_depreciation_amount"] = accum
 
 
@@ -234,17 +302,23 @@ def normalize_ads_document(doc) -> None:
 		for r in schedule
 	]
 
-	opening = flt(asset.opening_accumulated_depreciation)
+	opening = to_depr_amount(asset.opening_accumulated_depreciation)
 	if any(item.get("journal_entry") for item in rows):
-		# Posted prefix kept (e.g. AVA reschedule): balance only the unposted tail
-		# against remaining carrying value after salvage.
+		# Posted rows must match the submitted Journal Entry. Unposted tail is
+		# then balanced to remaining carrying value after salvage.
+		align_posted_rows_to_journal_entries(rows, asset_name)
 		remaining = to_depr_amount(
-			flt(fb.value_after_depreciation) - flt(fb.expected_value_after_useful_life)
+			as_money_decimal(fb.value_after_depreciation)
+			- as_money_decimal(fb.expected_value_after_useful_life)
 		)
+		has_unposted = any(not item.get("journal_entry") for item in rows)
 		normalize_unposted_tail(
 			rows,
 			remaining_depreciable=remaining,
 			opening_accumulated=opening,
+			# Fully booked schedules cannot absorb a 1-2 IRR carrying residual
+			# without changing a submitted Journal Entry amount.
+			allow_incomplete=not has_unposted,
 		)
 	else:
 		total = authoritative_depreciable_total(asset, fb)
