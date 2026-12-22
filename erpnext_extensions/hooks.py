@@ -199,6 +199,8 @@ after_migrate = [
 	"erpnext_extensions.advance_accounts.custom_fields.after_migrate",
 	# v5.7.56: keep __UserSettings.data at MEDIUMTEXT so Account rename sync cannot 1406.
 	"erpnext_extensions.user_settings_compat.ensure_user_settings_data_mediumtext",
+	# v5.8.32: keep transactional Title columns at VARCHAR(300).
+	"erpnext_extensions.title_field_length_v5832.after_migrate",
 ]
 
 # ERPNext injects Accounting Dimension custom fields onto these DocTypes (see Accounting Dimension on_update).
