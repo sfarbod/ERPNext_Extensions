@@ -27,3 +27,8 @@ def apply() -> None:
 	)
 
 	install_depreciation_idempotency_patch()
+	from erpnext_extensions.asset_usage_depreciation.services.ads_fully_booked_guard import (
+		install_fully_booked_schedule_guard,
+	)
+
+	install_fully_booked_schedule_guard()

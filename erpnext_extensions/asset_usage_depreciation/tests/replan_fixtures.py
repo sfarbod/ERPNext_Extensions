@@ -82,9 +82,20 @@ def _ensure_fiscal_year_membership(company: str) -> None:
 
 	Loading Fiscal Year and calling save() can drop other companies from
 	`tabFiscal Year Company`. Insert child rows only.
+
+	An empty companies table means the Fiscal Year applies to every company.
+	Inserting the first company would restrict that year to the test company
+	and block restored site companies, so unrestricted years are left empty.
 	"""
 	for fy_name in frappe.get_all("Fiscal Year", pluck="name"):
-		if frappe.db.exists("Fiscal Year Company", {"parent": fy_name, "company": company}):
+		existing = frappe.get_all(
+			"Fiscal Year Company",
+			filters={"parent": fy_name},
+			pluck="company",
+		)
+		if not existing:
+			continue
+		if company in existing:
 			continue
 		frappe.get_doc(
 			{
@@ -184,26 +195,47 @@ def _ensure_item(category: str) -> str:
 	existing = frappe.db.get_value("Item", {"item_code": ITEM_CODE}, "name")
 	if existing:
 		return existing
+	# Sites that force Item naming_series ignore the requested item_code.
+	existing = frappe.db.get_value("Item", {"item_name": ITEM_CODE, "is_fixed_asset": 1}, "name")
+	if existing:
+		return existing
 	item_group = (
 		"All Item Groups"
 		if frappe.db.exists("Item Group", "All Item Groups")
 		else (frappe.get_all("Item Group", pluck="name", limit=1) or [None])[0]
 	)
 	stock_uom = "Nos" if frappe.db.exists("UOM", "Nos") else frappe.get_all("UOM", pluck="name", limit=1)[0]
-	item = frappe.get_doc(
-		{
-			"doctype": "Item",
-			"item_code": ITEM_CODE,
-			"item_name": ITEM_CODE,
-			"item_group": item_group,
-			"stock_uom": stock_uom,
-			"is_stock_item": 0,
-			"is_fixed_asset": 1,
-			"is_grouped_asset": 0,
-			"auto_create_assets": 0,
-			"asset_category": category,
-		}
-	)
-	item.flags.ignore_permissions = True
-	item.insert(ignore_permissions=True)
-	return item.name
+	payload = {
+		"doctype": "Item",
+		"item_code": ITEM_CODE,
+		"item_name": ITEM_CODE,
+		"item_group": item_group,
+		"stock_uom": stock_uom,
+		"is_stock_item": 0,
+		"is_fixed_asset": 1,
+		"is_grouped_asset": 0,
+		"auto_create_assets": 0,
+		"asset_category": category,
+	}
+	if frappe.get_meta("Item").has_field("naming_series"):
+		payload["naming_series"] = "STO-ITEM-.YYYY.-"
+
+	last_error = None
+	for _ in range(25):
+		item = frappe.get_doc(payload)
+		item.flags.ignore_permissions = True
+		try:
+			item.insert(ignore_permissions=True)
+			return item.name
+		except frappe.UniqueValidationError as exc:
+			last_error = exc
+			frappe.db.rollback()
+			# Restored sites can have a stale series counter behind existing Item codes.
+			frappe.db.sql(
+				"""
+				update `tabSeries`
+				set current = current + 1
+				where name in ('STO-ITEM-.YYYY.-', 'STO-ITEM-2026-', 'STO-ITEM-')
+				"""
+			)
+	raise last_error
