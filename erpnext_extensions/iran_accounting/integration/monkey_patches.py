@@ -71,6 +71,9 @@ def apply_monkey_patches():
 	# Idempotent: GL make_entry must forward from_reversal (ERPNext 16.54+ / 16.60–16.64).
 	# Rebind on every apply so long-lived workers pick up the corrective wrapper.
 	_patch_general_ledger()
+	# Idempotent: sum duplicate batch qty in get_batches_from_bundle (v5.8.29).
+	# Rebind on every apply so direct imports cannot keep the last-wins helper.
+	_patch_get_batches_from_bundle()
 	# RIV bootstrap: do NOT wrap execute_reposting_entry with a nested function.
 	# pickle-safe module-level ``riv_execute_guard.execute_reposting_entry`` already
 	# calls ``_ensure_iran_runtime_for_riv`` → ``bootstrap.apply`` on every public
@@ -1827,6 +1830,15 @@ def _patch_stock_ledger_engine():
 			_orig_recalculate
 		)
 		sl._iran_patched_recalculate_amounts = True
+
+
+def _patch_get_batches_from_bundle():
+	"""Aggregate duplicate batch quantities in the shared Serial and Batch helper."""
+	from erpnext_extensions.iran_accounting.domain.batch_qty_aggregation import (
+		patch_get_batches_from_bundle,
+	)
+
+	patch_get_batches_from_bundle()
 
 
 def _patch_serial_and_batch_bundle_negative_healing():
