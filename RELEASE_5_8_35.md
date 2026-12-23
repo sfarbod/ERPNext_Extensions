@@ -50,7 +50,10 @@ of real data. On the 5.8.34 code base only the unit tests were run.
   `test_riv_lookup_cache.py` (3).
 - The heavy reposts were run and rolled back. One small repost was also run and
   committed through a background worker (5.8.17 with this patch): it completed and
-  the voucher's GL entries balance. A heavy committed repost has not been tested.
+  the voucher's GL entries balance. A
+  heavy repost was committed by a background worker on two identical database
+  copies: 118 s without the patch, 97 s with it, and the same SLE, GL, SABE, SABB,
+  Bin and Stock Entry values.
 - Known and unchanged: a repost is not fully deterministic. Two runs of the
   unpatched code differed by 1 IRR in the unit rate of one standalone sales return.
 
