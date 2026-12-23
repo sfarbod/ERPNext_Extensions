@@ -20,6 +20,7 @@ from erpnext_extensions.iran_accounting.domain.currency import (
 	is_irr_company,
 	round_currency,
 )
+from erpnext_extensions.iran_accounting.domain.riv_lookup_cache import riv_read_cache
 
 
 class ValuationIntegrityError(frappe.ValidationError):
@@ -583,7 +584,7 @@ def assert_sle_valuation_integrity_before_vanilla(engine, sle) -> bool:
 		)
 		if not row:
 			return
-		purpose = frappe.db.get_value("Stock Entry", row.parent, "purpose")
+		purpose = frappe.db.get_value("Stock Entry", row.parent, "purpose", **riv_read_cache())
 		if purpose in ("Manufacture", "Repack") and _incoming_se_row(row) and _row_qty(row) > 0:
 			if flt(row.amount) < 0:
 				throw_valuation_integrity(

@@ -31,6 +31,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from erpnext_extensions.iran_accounting.domain.riv_lookup_cache import riv_read_cache
+
 # Manufacture consume only. Leftover-MA reconstruction uses Material Receipt /
 # Material Transfer with document-zero by design; writing warehouse MA onto
 # those rows exploded leftover value (trillion-scale 16100066).
@@ -786,7 +788,7 @@ def make_update_rate_on_stock_entry_wrapper(original):
 				title=_("IRR Rate Guard"),
 			)
 
-		purpose = frappe.db.get_value("Stock Entry", row.parent or sle.voucher_no, "purpose")
+		purpose = frappe.db.get_value("Stock Entry", row.parent or sle.voucher_no, "purpose", **riv_read_cache())
 		# VALUED_SOURCE_ZERO_OUTGOING: submitted Manufacture basic_rate is 0
 		# but vanilla already priced the consume from a valued warehouse layer.
 		# Document zero is corrupt, not a free receipt. Authority is this

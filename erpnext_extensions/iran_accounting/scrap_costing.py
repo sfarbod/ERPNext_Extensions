@@ -68,6 +68,7 @@ from erpnext_extensions.iran_accounting.domain.currency import (
 	round_monetary_rate,
 	round_row_amount,
 )
+from erpnext_extensions.iran_accounting.domain.riv_lookup_cache import riv_read_cache
 from erpnext_extensions.iran_accounting.rounding import (
 	get_company_currency,
 	get_currency_precision,
@@ -141,7 +142,7 @@ def is_scrap_row(row) -> bool:
 		return False
 	# Scrap items on this site are independent items carrying the code of the
 	# material they came from (13100018 -> Z13100018).
-	return bool(frappe.db.get_value("Item", item_code, "custom_main_item_code"))
+	return bool(frappe.db.get_value("Item", item_code, "custom_main_item_code", **riv_read_cache()))
 
 
 def _is_source_only(row) -> bool:
@@ -151,7 +152,7 @@ def _is_source_only(row) -> bool:
 def _item_main_code(item_code: str | None) -> str | None:
 	if not item_code:
 		return None
-	return frappe.db.get_value("Item", item_code, "custom_main_item_code")
+	return frappe.db.get_value("Item", item_code, "custom_main_item_code", **riv_read_cache())
 
 
 def _consumed_item_codes(doc) -> set[str]:
@@ -624,7 +625,7 @@ def is_product_reject(row, finished_item: str | None) -> bool:
 	if item_code == finished_item:
 		return True
 	# a legacy Z form of the same product (Z30100023 -> 30100023)
-	return frappe.db.get_value("Item", item_code, "custom_main_item_code") == finished_item
+	return frappe.db.get_value("Item", item_code, "custom_main_item_code", **riv_read_cache()) == finished_item
 
 
 def _consume_rows_for_item(doc, item_code: str) -> list:
