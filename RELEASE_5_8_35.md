@@ -48,8 +48,9 @@ of real data. On the 5.8.34 code base only the unit tests were run.
 
 - New tests: `test_runtime_bootstrap_threads.py` (2) and
   `test_riv_lookup_cache.py` (3).
-- Reposts were run and rolled back. A full committed repost through a background
-  worker has not been tested.
+- The heavy reposts were run and rolled back. One small repost was also run and
+  committed through a background worker (5.8.17 with this patch): it completed and
+  the voucher's GL entries balance. A heavy committed repost has not been tested.
 - Known and unchanged: a repost is not fully deterministic. Two runs of the
   unpatched code differed by 1 IRR in the unit rate of one standalone sales return.
 
