@@ -28,16 +28,8 @@ def replace_asset_depr_schedule(
 	new_ads.status = "Draft"
 
 	for row in new_rows:
-		amount = (
-			flt(row["depreciation_amount"])
-			if row.get("journal_entry")
-			else to_depr_amount(row["depreciation_amount"])
-		)
-		accum = row.get("accumulated_depreciation_amount")
-		if accum is None:
-			accum = 0
-		elif not row.get("journal_entry"):
-			accum = to_depr_amount(accum)
+		amount = to_depr_amount(row["depreciation_amount"])
+		accum = to_depr_amount(row.get("accumulated_depreciation_amount") or 0)
 
 		new_ads.append(
 			"depreciation_schedule",
@@ -55,11 +47,7 @@ def replace_asset_depr_schedule(
 	old_ads.flags.should_not_cancel_depreciation_entries = True
 	old_ads.cancel()
 
-	# When schedule still has posted rows, skip full-schedule normalize in hooks
-	# (tail already normalized by caller). Full unposted schedules are normalized on submit.
-	if any(r.get("journal_entry") for r in new_rows):
-		new_ads.flags.skip_iran_ads_normalize = True
-
+	# before_submit aligns posted rows to Journal Entries and balances the unposted tail.
 	new_ads.submit()
 	return new_ads
 

@@ -10,11 +10,24 @@ boundaries using Iran Accounting's Decimal ROUND_HALF_UP at precision 0.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from frappe.utils import flt
 
 from erpnext_extensions.iran_accounting.core.rounding import round_currency
+
+
+def as_money_decimal(value: Any) -> Decimal:
+	"""Parse a monetary value without binary floating-point comparison."""
+	if value in (None, ""):
+		return Decimal("0")
+	if isinstance(value, Decimal):
+		return value
+	try:
+		return Decimal(str(value))
+	except (InvalidOperation, ValueError, TypeError):
+		return Decimal(str(flt(value)))
 
 
 def to_depr_amount(value: Any) -> int:
@@ -25,7 +38,7 @@ def to_depr_amount(value: Any) -> int:
 	"""
 	if value in (None, ""):
 		return 0
-	return int(round_currency(flt(value), 0))
+	return int(round_currency(as_money_decimal(value), 0))
 
 
 def assert_whole_amount(value: Any, label: str = "amount") -> int:

@@ -10,7 +10,9 @@ from erpnext_extensions.asset_usage_depreciation.services.ads_amount_normalize i
 
 def before_validate(doc, method=None):
 	"""Last monetary persistence gate before ADS validate/submit."""
-	if getattr(doc, "flags", None) and doc.flags.get("skip_iran_ads_normalize"):
+	if getattr(doc, "flags", None) and (
+		doc.flags.get("skip_iran_ads_normalize") or doc.flags.get("ads_integrity_correction")
+	):
 		return
 	# Draft generation and before_submit share validate; normalize whenever schedule exists.
 	if cint_docstatus(doc) > 1:
@@ -19,7 +21,9 @@ def before_validate(doc, method=None):
 
 
 def before_submit(doc, method=None):
-	if getattr(doc, "flags", None) and doc.flags.get("skip_iran_ads_normalize"):
+	if getattr(doc, "flags", None) and (
+		doc.flags.get("skip_iran_ads_normalize") or doc.flags.get("ads_integrity_correction")
+	):
 		return
 	normalize_ads_document(doc)
 

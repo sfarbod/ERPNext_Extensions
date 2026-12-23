@@ -74,6 +74,17 @@ class TestAdsAmountNormalize(unittest.TestCase):
 		with self.assertRaises(Exception):
 			assert_schedule_whole_and_balanced(rows, 20)
 
+	def test_unposted_tail_absorbs_rounding_overshoot(self):
+		rows = [
+			{"schedule_date": "a", "depreciation_amount": 10.6, "journal_entry": None},
+			{"schedule_date": "b", "depreciation_amount": 10.6, "journal_entry": None},
+			{"schedule_date": "c", "depreciation_amount": 0.03, "journal_entry": None},
+		]
+		# 11+11+0 = 22, remaining 21 → residual absorbed from the last non-final row
+		normalize_unposted_tail(rows, remaining_depreciable=21, opening_accumulated=0)
+		self.assertEqual([r["depreciation_amount"] for r in rows], [11, 10, 0])
+		self.assertEqual(sum(r["depreciation_amount"] for r in rows), 21)
+
 	def test_unposted_tail_preserves_posted(self):
 		rows = [
 			{
