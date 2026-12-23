@@ -16,10 +16,18 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
 import erpnext_extensions.iran_accounting.core.rounding as core_rounding
+
+# Serializes runtime bootstrap between request threads of one worker process.
+# gthread workers can receive several requests before the first one has finished
+# importing the domain modules and installing the monkey patches. Re-entrant:
+# ``bootstrap.apply`` -> ``apply_monkey_patches`` -> ``ensure_runtime_ready``.
+# Never take it at import time (lock order with Python's per-module import locks).
+RUNTIME_LOCK = threading.RLock()
 
 CORE_MODULE = "erpnext_extensions.iran_accounting.core.rounding"
 DOMAIN_CURRENCY_MODULE = "erpnext_extensions.iran_accounting.domain.currency"
@@ -100,9 +108,9 @@ def _format_runtime_failure(
 
 
 def _ensure_module_attrs(module_name: str, required: tuple[str, ...]) -> None:
-	mod = sys.modules.get(module_name)
-	if mod is None:
-		mod = importlib.import_module(module_name)
+	# Not ``sys.modules.get``: that also returns a module another thread is still
+	# executing. ``import_module`` waits for such an import to finish.
+	mod = importlib.import_module(module_name)
 	missing = _missing_attrs(mod, required)
 	if not missing:
 		return
@@ -129,14 +137,15 @@ def ensure_runtime_ready() -> None:
 
 	Does **not** treat ``iran_accounting.rounding`` as an ownership surface.
 	"""
-	ensure_core_rounding()
-	ensure_domain_currency()
-	ensure_domain_ledger_rounding()
-	for name in CORE_REQUIRED:
-		if not hasattr(core_rounding, name):
-			raise ImportError(
-				_format_runtime_failure(CORE_MODULE, [name], core_rounding)
-			)
+	with RUNTIME_LOCK:
+		ensure_core_rounding()
+		ensure_domain_currency()
+		ensure_domain_ledger_rounding()
+		for name in CORE_REQUIRED:
+			if not hasattr(core_rounding, name):
+				raise ImportError(
+					_format_runtime_failure(CORE_MODULE, [name], core_rounding)
+				)
 
 
 def report_deployment_integrity() -> dict[str, Any]:
