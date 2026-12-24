@@ -5,6 +5,14 @@ from __future__ import annotations
 
 
 def apply() -> None:
+	from erpnext_extensions.iran_accounting.worker.guard import RUNTIME_LOCK
+
+	# before_request runs this in every thread of a gthread worker.
+	with RUNTIME_LOCK:
+		_apply()
+
+
+def _apply() -> None:
 	from erpnext_extensions.iran_accounting.worker.guard import ensure_runtime_ready
 
 	ensure_runtime_ready()

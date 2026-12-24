@@ -17,6 +17,18 @@ _PATCHED = False
 
 
 def apply_monkey_patches():
+	"""Install all patches; a concurrent caller waits until they are complete.
+
+	``_PATCHED`` is set before the patches run, so without the lock a second
+	request thread would skip them and continue on half-patched ERPNext.
+	"""
+	from erpnext_extensions.iran_accounting.worker.guard import RUNTIME_LOCK
+
+	with RUNTIME_LOCK:
+		_apply_monkey_patches()
+
+
+def _apply_monkey_patches():
 	global _PATCHED
 	from erpnext_extensions.iran_accounting.worker.guard import ensure_runtime_ready
 

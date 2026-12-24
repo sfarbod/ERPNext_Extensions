@@ -26,6 +26,7 @@ from erpnext_extensions.iran_accounting.domain.currency import (
 	round_monetary_rate,
 	round_row_amount_financial,
 )
+from erpnext_extensions.iran_accounting.domain.riv_lookup_cache import riv_read_cache
 from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
 	is_valued_source_zero_outgoing,
 )
@@ -198,7 +199,7 @@ def reassert_transfer_inward_conservation_sle(sle, *, engine=None) -> bool:
 		return False
 	if cint(sle.get("is_cancelled") if hasattr(sle, "get") else getattr(sle, "is_cancelled", 0)):
 		return False
-	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose")
+	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose", **riv_read_cache())
 	if str(purpose or "") not in NATIVE_OUTGOING_STOCK_VALUATION_PURPOSES:
 		return False
 	if str(purpose or "") in DOCUMENT_AMOUNT_AUTHORITY_PURPOSES:
@@ -353,7 +354,7 @@ def clear_sticky_native_outgoing_rate_for_riv(sle) -> bool:
 	)
 	if not voucher_no:
 		return False
-	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose")
+	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose", **riv_read_cache())
 	if str(purpose or "") not in NATIVE_OUTGOING_STOCK_VALUATION_PURPOSES:
 		return False
 	if str(purpose or "") in DOCUMENT_AMOUNT_AUTHORITY_PURPOSES:
@@ -403,7 +404,7 @@ def clear_manufacture_overclaim_outgoing_rate_for_riv(sle, engine=None) -> bool:
 	voucher_no = sle.get("voucher_no") if hasattr(sle, "get") else getattr(sle, "voucher_no", None)
 	if not voucher_no:
 		return False
-	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose")
+	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose", **riv_read_cache())
 	if str(purpose or "") not in DOCUMENT_AMOUNT_AUTHORITY_PURPOSES:
 		return False
 	cur = flt(sle.get("outgoing_rate") if hasattr(sle, "get") else getattr(sle, "outgoing_rate", 0))
@@ -538,7 +539,7 @@ def _absorb_native_zero_qty_historical_residual(sle, row, ccy: str) -> None:
 	# Core already emptied stock_value (CASE A / 30100298 continuity).
 	value_before = _resolve_consume_to_zero_previous_stock_value(sle)
 	movement = flt(sle.stock_value_difference)
-	purpose = frappe.db.get_value("Stock Entry", sle.voucher_no, "purpose")
+	purpose = frappe.db.get_value("Stock Entry", sle.voucher_no, "purpose", **riv_read_cache())
 	# Temporarily present value_before via synthetic svd reset for classifier.
 	classification = classify_zero_qty_ghost(
 		sle=sle,
@@ -907,7 +908,7 @@ def sync_irr_sle_from_stock_entry_row(sle) -> None:
 	)
 
 	ccy = get_company_currency(sle.company)
-	purpose = frappe.db.get_value("Stock Entry", row.parent or sle.voucher_no, "purpose")
+	purpose = frappe.db.get_value("Stock Entry", row.parent or sle.voucher_no, "purpose", **riv_read_cache())
 
 	# Native outgoing stock valuation: preserve vanilla SLE; do not SED-stamp.
 	if should_preserve_native_outgoing_valuation(sle, row, purpose):
@@ -1382,7 +1383,7 @@ def reassert_document_amount_authority_sle(sle) -> bool:
 		return False
 	if cint(sle.get("is_cancelled") if hasattr(sle, "get") else getattr(sle, "is_cancelled", 0)):
 		return False
-	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose")
+	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose", **riv_read_cache())
 	if str(purpose or "") not in DOCUMENT_AMOUNT_AUTHORITY_PURPOSES:
 		return False
 
