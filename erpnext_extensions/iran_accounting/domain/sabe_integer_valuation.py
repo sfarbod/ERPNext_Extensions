@@ -31,6 +31,7 @@ from erpnext_extensions.iran_accounting.domain.currency import (
 	round_currency,
 	round_monetary_rate,
 )
+from erpnext_extensions.iran_accounting.domain.riv_lookup_cache import riv_read_cache
 
 PENDING_SABE_LOCALIZATION_ATTR = "_iran_sabe_localization_deltas"
 
@@ -322,7 +323,7 @@ def apply_integer_sabe_policy_to_sle(
 
 	voucher_no = sle.get("voucher_no") if hasattr(sle, "get") else getattr(sle, "voucher_no", None)
 	purpose = (
-		frappe.db.get_value("Stock Entry", voucher_no, "purpose")
+		frappe.db.get_value("Stock Entry", voucher_no, "purpose", **riv_read_cache())
 		if voucher_no
 		and (sle.get("voucher_type") if hasattr(sle, "get") else getattr(sle, "voucher_type", None))
 		== "Stock Entry"

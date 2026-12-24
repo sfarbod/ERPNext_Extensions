@@ -757,6 +757,9 @@ scheduler_events = {
 	"hourly": [
 		"erpnext_extensions.iran_accounting.account_explorer.prepared_cleanup.cleanup_expired_prepared_executions",
 	],
+	"daily": [
+		"erpnext_extensions.asset_usage_depreciation.services.ads_integrity_monitor.run_daily_ads_integrity_scan",
+	],
 }
 
 fixtures = [

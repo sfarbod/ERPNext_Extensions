@@ -17,6 +17,18 @@ _PATCHED = False
 
 
 def apply_monkey_patches():
+	"""Install all patches; a concurrent caller waits until they are complete.
+
+	``_PATCHED`` is set before the patches run, so without the lock a second
+	request thread would skip them and continue on half-patched ERPNext.
+	"""
+	from erpnext_extensions.iran_accounting.worker.guard import RUNTIME_LOCK
+
+	with RUNTIME_LOCK:
+		_apply_monkey_patches()
+
+
+def _apply_monkey_patches():
 	global _PATCHED
 	from erpnext_extensions.iran_accounting.worker.guard import ensure_runtime_ready
 
@@ -74,6 +86,9 @@ def apply_monkey_patches():
 	# Idempotent: sum duplicate batch qty in get_batches_from_bundle (v5.8.29).
 	# Rebind on every apply so direct imports cannot keep the last-wins helper.
 	_patch_get_batches_from_bundle()
+	# TEMPORARY ERPNext FIX (upstream issue #72799): a leftover draft outward bundle must not zero a transfer's
+	# inward bundle during a repost. Skips itself once Core filters the drafts.
+	_patch_transfer_bundle_draft_rate()
 	# RIV bootstrap: do NOT wrap execute_reposting_entry with a nested function.
 	# pickle-safe module-level ``riv_execute_guard.execute_reposting_entry`` already
 	# calls ``_ensure_iran_runtime_for_riv`` → ``bootstrap.apply`` on every public
@@ -1839,6 +1854,13 @@ def _patch_get_batches_from_bundle():
 	)
 
 	patch_get_batches_from_bundle()
+
+
+def _patch_transfer_bundle_draft_rate():
+	"""Value a transfer's inward bundle from submitted outward bundles only."""
+	from erpnext_extensions.stock_extensions.transfer_bundle_draft_rate import apply_patch
+
+	apply_patch()
 
 
 def _patch_serial_and_batch_bundle_negative_healing():

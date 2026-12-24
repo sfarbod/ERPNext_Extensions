@@ -59,8 +59,52 @@ def is_two_slice_bundle_marked(bundle_name: str) -> bool:
 	return bundle_name in flags
 
 
-def read_batch_pool(item_code: str, batch_no: str, warehouse: str, exclude_voucher_detail_no=None):
+def _posted_before_filter(sle) -> tuple[str, list]:
+	"""SQL for the SABE rows posted before ``sle``, same rule as Core ``BatchNoValuation``.
+
+	On the same posting datetime, only rows whose own SLE was created earlier count.
+	"""
+	posting_datetime = sle.get("posting_datetime")
+	if not posting_datetime and sle.get("posting_date"):
+		from erpnext.stock.utils import get_combine_datetime
+
+		posting_datetime = get_combine_datetime(sle.get("posting_date"), sle.get("posting_time") or "00:00:00")
+	if not posting_datetime:
+		# Never fall back to an undated pool: it values the issue with later receipts.
+		raise AllocationError(
+			f"no posting datetime for {sle.get('voucher_type')} {sle.get('voucher_no')}: "
+			"cannot read the batch pool as of the movement"
+		)
+
+	creation = sle.get("creation") if sle.get("name") else None
+	if not creation and sle.get("serial_and_batch_bundle"):
+		creation = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"serial_and_batch_bundle": sle.get("serial_and_batch_bundle"), "is_cancelled": 0},
+			"creation",
+		)
+
+	params = [posting_datetime, posting_datetime]
+	created_before = ""
+	if creation:
+		created_before = " AND s.creation < %s"
+		params.append(creation)
+	return (
+		f""" AND (e.posting_datetime < %s OR (e.posting_datetime = %s AND EXISTS (
+			SELECT 1 FROM `tabStock Ledger Entry` s
+			WHERE s.serial_and_batch_bundle = e.parent AND s.is_cancelled = 0{created_before}
+		)))""",
+		params,
+	)
+
+
+def read_batch_pool(
+	item_code: str, batch_no: str, warehouse: str, exclude_voucher_detail_no=None, before_sle=None
+):
 	"""Submitted SABE net qty/value for batch@warehouse, excluding current detail.
+
+	``before_sle`` limits the pool to stock posted before that ledger entry. A valuation
+	must pass it; without it the pool is today's balance and includes later movements.
 
 	Pick List Outward rows are excluded — they reserve/pick qty that the linked
 	Delivery Note (or Sales Invoice) posts again as stock Outward. Counting both
@@ -82,6 +126,10 @@ def read_batch_pool(item_code: str, batch_no: str, warehouse: str, exclude_vouch
 	if exclude_voucher_detail_no:
 		excl = " AND IFNULL(e.voucher_detail_no,'') != %s"
 		params.append(exclude_voucher_detail_no)
+	posted_before = ""
+	if before_sle is not None:
+		posted_before, posted_params = _posted_before_filter(before_sle)
+		params.extend(posted_params)
 	row = frappe.db.sql(
 		f"""
 		SELECT COALESCE(SUM(e.qty), 0) AS qty,
@@ -92,6 +140,7 @@ def read_batch_pool(item_code: str, batch_no: str, warehouse: str, exclude_vouch
 		  AND e.type_of_transaction IN ('Inward', 'Outward')
 		  {voucher_filter}
 		  {excl}
+		  {posted_before}
 		""",
 		tuple(params),
 		as_dict=True,
@@ -243,17 +292,27 @@ def rewrite_outgoing_bundle_after_core(self, sle, doc) -> AllocationPlan | None:
 	item_code = rows[0].item_code or sle.get("item_code")
 	detail = sle.get("voucher_detail_no")
 
+	# Value the issue with the stock posted before it. Later receipts and returns must
+	# not change the cost of an earlier delivery.
 	pool_q, pool_v = read_batch_pool(
-		item_code, batch_no, warehouse, exclude_voucher_detail_no=detail
+		item_code, batch_no, warehouse, exclude_voucher_detail_no=detail, before_sle=sle
 	)
 	out_qty = _d(abs(flt(sle.get("actual_qty"))))
 	through_riv = bool(frappe.flags.get("through_repost_item_valuation"))
+	if not through_riv:
+		# A backdated live submit must also leave enough for the issues already posted later.
+		balance_q, _balance_v = read_batch_pool(
+			item_code, batch_no, warehouse, exclude_voucher_detail_no=detail
+		)
+		available_q = min(pool_q, balance_q)
+	else:
+		available_q = pool_q
 
 	# RIV may enqueue dependent Item/Warehouse pairs mid-chain so the visible
 	# batch pool can be temporarily thinner than the outgoing qty. Live submit
 	# remains fail-closed. During RIV only: audit + fall through so the caller
 	# integerizes Core MA (fractional rates must not persist).
-	if pool_q <= 0 or out_qty - pool_q > Decimal("1e-12"):
+	if available_q <= 0 or out_qty - available_q > Decimal("1e-12"):
 		if through_riv:
 			from erpnext_extensions.iran_accounting.domain.historical_fractional_sabe_repair import (
 				log_riv_short_pool_event,
@@ -272,7 +331,7 @@ def rewrite_outgoing_bundle_after_core(self, sle, doc) -> AllocationPlan | None:
 			return None
 		raise AllocationError(
 			f"empty/short pool for batch {batch_no} @ {warehouse} "
-			f"(item {item_code}): pool_qty={pool_q} out_qty={out_qty}"
+			f"(item {item_code}): pool_qty={available_q} out_qty={out_qty}"
 		)
 
 	# Explicit auditable repair when historical SABE pool is fractional (Core MA float).
@@ -293,7 +352,7 @@ def rewrite_outgoing_bundle_after_core(self, sle, doc) -> AllocationPlan | None:
 			reason="pre_two_slice_allocate",
 		)
 		pool_q, pool_v = read_batch_pool(
-			item_code, batch_no, warehouse, exclude_voucher_detail_no=detail
+			item_code, batch_no, warehouse, exclude_voucher_detail_no=detail, before_sle=sle
 		)
 		if pool_v != pool_v.to_integral_value():
 			raise AllocationError(
