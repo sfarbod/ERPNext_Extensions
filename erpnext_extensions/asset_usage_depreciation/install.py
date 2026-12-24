@@ -63,3 +63,8 @@ def after_migrate():
 	)
 
 	install_fully_booked_schedule_guard()
+	from erpnext_extensions.asset_usage_depreciation.services.ads_integrity_monitor import (
+		ensure_monitor_settings,
+	)
+
+	ensure_monitor_settings()

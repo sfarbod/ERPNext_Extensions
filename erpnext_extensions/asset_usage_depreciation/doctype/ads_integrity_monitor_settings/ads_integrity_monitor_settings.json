@@ -1,0 +1,77 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-23 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enable_daily_scan",
+  "enable_notifications",
+  "notify_system_managers",
+  "authorized_role",
+  "batch_size",
+  "additional_recipients"
+ ],
+ "fields": [
+  {
+   "default": "1",
+   "fieldname": "enable_daily_scan",
+   "fieldtype": "Check",
+   "label": "Enable Daily Scan"
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_notifications",
+   "fieldtype": "Check",
+   "label": "Enable Notifications"
+  },
+  {
+   "default": "1",
+   "fieldname": "notify_system_managers",
+   "fieldtype": "Check",
+   "label": "Notify System Managers"
+  },
+  {
+   "default": "System Manager",
+   "fieldname": "authorized_role",
+   "fieldtype": "Link",
+   "label": "Authorized Role",
+   "options": "Role"
+  },
+  {
+   "default": "50",
+   "fieldname": "batch_size",
+   "fieldtype": "Int",
+   "label": "Batch Size"
+  },
+  {
+   "description": "Optional extra email addresses, one per line. Recipients are never hardcoded.",
+   "fieldname": "additional_recipients",
+   "fieldtype": "Small Text",
+   "label": "Additional Recipients"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-23 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Asset Usage Depreciation",
+ "name": "ADS Integrity Monitor Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
