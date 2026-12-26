@@ -138,6 +138,7 @@ class TestUvrRegionalGuardUnit(unittest.TestCase):
 				"16.65",
 				"16.66",
 				"16.67",
+				"16.68",
 			},
 		)
 		for name, expected in _FN_FINGERPRINTS.items():
@@ -190,9 +191,11 @@ class TestUvrRegionalGuardUnit(unittest.TestCase):
 		self.assertIn("16.63", _SUPPORTED_FRAPPE_MINOR)
 		self.assertIn("16.65", _SUPPORTED_FRAPPE_MINOR)
 		self.assertIn("16.67", _SUPPORTED_FRAPPE_MINOR)
+		self.assertIn("16.68", _SUPPORTED_FRAPPE_MINOR)
 		self.assertNotIn("16.37", _SUPPORTED_FRAPPE_MINOR)
 		self.assertNotIn("16.51", _SUPPORTED_FRAPPE_MINOR)
 		self.assertNotIn("16.55", _SUPPORTED_FRAPPE_MINOR)
+		self.assertNotIn("16.69", _SUPPORTED_FRAPPE_MINOR)
 
 		with mock.patch.object(erpnext, "__version__", "16.51.1"), mock.patch.object(
 			frappe, "__version__", "16.52.0"

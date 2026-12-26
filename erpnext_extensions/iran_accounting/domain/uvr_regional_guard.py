@@ -63,6 +63,9 @@ from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
 # Frappe 16.65.0).
 # ERPNext 16.64.0 / Frappe 16.66–16.67: UVR + regional stub fingerprints
 # identical to 16.60.0 (revalidated on live ERPNext 16.64.0 / Frappe 16.67.1).
+# ERPNext 16.64.1 / Frappe 16.68.0: UVR + regional stub fingerprints identical
+# to 16.64.0 / 16.60.0 (revalidated on tagged 16.64.1 sources and live
+# ERPNext 16.64.1 / Frappe 16.68.0). ERPNext minor remains 16.64.
 # ---------------------------------------------------------------------------
 
 _SUPPORTED_ERPNEXT_MINOR = frozenset(
@@ -109,6 +112,7 @@ _SUPPORTED_FRAPPE_MINOR = frozenset(
 		"16.65",
 		"16.66",
 		"16.67",
+		"16.68",
 	}
 )
 
