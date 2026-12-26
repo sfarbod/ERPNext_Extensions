@@ -127,7 +127,7 @@ def _assert_return_rejected(test, builder):
 
 class TestBatchQtyAggregationHelpersV5829(unittest.TestCase):
 	def test_version(self):
-		self.assertEqual(__version__, "5.8.40")
+		self.assertEqual(__version__, "5.8.41")
 
 	def test_t1_duplicate_slices_sum_signed(self):
 		result = aggregate_batch_qty(
