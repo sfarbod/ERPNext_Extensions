@@ -199,4 +199,4 @@ class TestPmBalanceReportRedesignV5825(unittest.TestCase):
 
 		from erpnext_extensions import __version__
 
-		self.assertEqual(__version__, "5.8.40")
+		self.assertEqual(__version__, "5.8.41")
