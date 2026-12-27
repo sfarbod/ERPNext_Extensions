@@ -156,8 +156,15 @@ def _amount_precision(item) -> int:
 	return 0
 
 
-def _service_cost(item) -> float:
-	return flt(flt(item.service_cost_per_qty) * flt(item.qty), _amount_precision(item))
+def _service_cost(item, costing_qty: float | None = None) -> float:
+	"""``costing_qty`` is ERPNext's own basis: newer versions also cost rejected and lost units."""
+	qty = flt(item.qty) if costing_qty is None else flt(costing_qty)
+	return flt(flt(item.service_cost_per_qty) * qty, _amount_precision(item))
+
+
+def _core_costing_qty(doc, item) -> float | None:
+	get_qty = getattr(doc, "get_qty_for_costing", None)
+	return get_qty(item) if callable(get_qty) else None
 
 
 def _fg_items(doc) -> list:
@@ -283,7 +290,7 @@ def normalize_subcontracting_receipt_gl_entries(doc, gl_entries: list | None) ->
 		if svd is None:
 			continue
 		amount = flt(item.amount, _amount_precision(item))
-		service_cost = _service_cost(item)
+		service_cost = _service_cost(item, _core_costing_qty(doc, item))
 		exp = item.expense_account
 		delta = flt(svd) - amount
 		doc_credit_by_exp[exp] = doc_credit_by_exp.get(exp, 0.0) + (amount - service_cost)

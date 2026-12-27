@@ -134,7 +134,7 @@ class TestFixedAssetReconciliationActions(unittest.TestCase):
 		return doc.name, True
 
 	def test_00_version_unchanged(self):
-		self.assertEqual(__version__, "5.8.42")
+		self.assertEqual(__version__, "5.9.0")
 
 	def test_01_generate_report_uses_selected_filters(self):
 		result = generate_report(_filters())

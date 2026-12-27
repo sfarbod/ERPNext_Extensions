@@ -9,12 +9,15 @@ Both were checked against ERPNext 16.33.0 and are still needed there:
   *Create Job Card* dialog. The Job Card Manufacture entry carries ``bom_no = semi_fg_bom`` and
   ``get_consumed_operating_cost`` filters on ``bom_no``, so lots posted from the two kinds of
   card do not see each other and the operating cost is allocated twice.
-* ``validate`` — ``validate_job_card_qty`` still sums the raw ``for_quantity`` of every card of
-  the operation, so a Pending Qty left on a completed card is counted as claimed quantity and
+* ``validate`` — up to the version that subtracts Pending Qty, ``validate_job_card_qty`` sums the raw
+  ``for_quantity`` of every card of the operation, so a Pending Qty left on a completed card is counted as claimed quantity and
   the remainder of the operation can no longer get a card.
 """
 
 from __future__ import annotations
+
+import inspect
+from functools import lru_cache
 
 import frappe
 from frappe import _
@@ -41,9 +44,17 @@ def after_insert(doc, method=None):
 		doc.db_set("semi_fg_bom", bom_no, update_modified=False)
 
 
+@lru_cache(maxsize=1)
+def core_releases_pending_qty() -> bool:
+	"""ERPNext 16.64 subtracts Pending Qty from the quantity a Job Card claims."""
+	from erpnext.manufacturing.doctype.job_card.job_card import JobCard
+
+	return "pending_qty" in inspect.getsource(JobCard.validate_job_card_qty)
+
+
 def validate(doc, method=None):
 	"""Refuse the Complete-Job dialog values that would strand the remaining quantity."""
 	if doc.docstatus != 0 or not doc.get("track_semi_finished_goods"):
 		return
-	if flt(doc.pending_qty) > 0 and flt(doc.total_completed_qty) > 0:
+	if flt(doc.pending_qty) > 0 and flt(doc.total_completed_qty) > 0 and not core_releases_pending_qty():
 		frappe.throw(PENDING_QTY_RULE, title=_("Pending Qty not allowed"))

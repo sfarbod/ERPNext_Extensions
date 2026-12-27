@@ -1,3 +1,5 @@
+from erpnext_extensions.manufacturing_extension.registry import add_doc_events as _add_manufacturing_events
+
 app_name = "erpnext_extensions"
 app_title = "ERPNext Extensions"
 app_publisher = "Farbod Siyahpoosh"
@@ -6,7 +8,10 @@ app_email = "sfarbod@gmail.com"
 app_license = "mit"
 
 # Desk boot: expose Payment Request workflow flag for client ``has_workflow`` alignment (see ``desk_boot.py``).
-boot_session = ["erpnext_extensions.desk_boot.extend_bootinfo"]
+boot_session = [
+	"erpnext_extensions.desk_boot.extend_bootinfo",
+	"erpnext_extensions.manufacturing_extension.boot.extend_bootinfo",
+]
 
 # Apps
 # ------------------
@@ -35,6 +40,7 @@ app_include_css = [
 app_include_js = [
 	"/assets/erpnext_extensions/js/costing_list_totals.js",
 	"/assets/erpnext_extensions/js/costing_grid_download.js",
+	"/assets/erpnext_extensions/js/stock_transaction_date_change.js",
 ]
 
 # include js, css files in header of web template
@@ -105,6 +111,11 @@ doctype_js = {
 		"consignment_stock/public/js/stock_entry_consignment.js",
 		"consignment_stock/public/js/stock_entry_material_loan.js",
 		"public/js/stock_entry_mca.js",
+		"manufacturing_extension/public/js/stock_accounts.js",
+		"manufacturing_extension/public/js/stock_entry_disassembly.js",
+		"manufacturing_extension/public/js/stock_entry_tools.js",
+		"manufacturing_extension/public/js/stock_entry_export.js",
+		"manufacturing_extension/public/js/stock_entry_date_change.js",
 	],
 	"Manufacturing Cost Adjustment": [
 		"public/js/manufacturing_cost_adjustment.js",
@@ -116,7 +127,16 @@ doctype_js = {
 		"stock_extensions/public/js/job_card_reassign.js",
 		# v5.7.52: Move Materials / Submit use original+substitute attribution
 		"stock_extensions/public/js/job_card_alternative_transfer.js",
+		"manufacturing_extension/public/js/job_card_corrective.js",
+		"manufacturing_extension/public/js/job_card_disassembly.js",
+		"manufacturing_extension/public/js/job_card_returns.js",
+		"manufacturing_extension/public/js/job_card_tools.js",
 	],
+	"Work Order": [
+		"manufacturing_extension/public/js/work_order_batch_size.js",
+		"manufacturing_extension/public/js/work_order_tools.js",
+	],
+	"Batch": "manufacturing_extension/public/js/batch_naming.js",
 	"Stock Entry Type": [
 		"consignment_stock/public/js/stock_entry_type_consignment.js",
 		"consignment_stock/public/js/stock_entry_type_material_loan.js",
@@ -603,6 +623,10 @@ doc_events = {
 	},
 }
 
+# Manufacturing extension: one dispatcher per DocType event, after every handler above. It runs only the
+# features switched on in Manufacturing Extension Settings (see manufacturing_extension/registry.py).
+_add_manufacturing_events(doc_events)
+
 # Scheduled Tasks
 # ---------------
 
@@ -633,6 +657,12 @@ doc_events = {
 # ------------------------------
 #
 override_whitelisted_methods = {
+	# A site report and a print format call these names. The site's own API scripts answer until the feature
+	# is switched on.
+	"wip_return_selected": "erpnext_extensions.manufacturing_extension.returns.api.wip_return_selected",
+	"espad_wo_accounting_voucher": (
+		"erpnext_extensions.manufacturing_extension.tools.consolidated_voucher.get_voucher_for_print_format"
+	),
 	"frappe.model.workflow.apply_workflow": "erpnext_extensions.petty_management.workflow_hooks.apply_workflow",
 	# PDC: workflow toolbar calls can_cancel_document(doctype) with no per-doctype hook in Frappe.
 	# Implementation returns False only for Post Dated Cheque and delegates others to native Frappe
@@ -675,6 +705,7 @@ ignore_links_on_delete = ["PM Request"]
 before_request = [
 	"erpnext_extensions.iran_accounting.integration.bootstrap.apply",
 	"erpnext_extensions.advance_accounts.bootstrap.apply",
+	"erpnext_extensions.manufacturing_extension.corrective.required_items.apply_patch",
 	# AVA-adjusted disposal gross for scrap/sale/regain GL
 	"erpnext_extensions.asset_usage_depreciation.disposal_patch.apply",
 	"erpnext_extensions.petty_management.permissions.deny_pm_e2e_http_methods",
@@ -697,6 +728,7 @@ regional_overrides = {
 before_job = [
 	"erpnext_extensions.iran_accounting.integration.bootstrap.apply",
 	"erpnext_extensions.advance_accounts.bootstrap.apply",
+	"erpnext_extensions.manufacturing_extension.corrective.required_items.apply_patch",
 	"erpnext_extensions.asset_usage_depreciation.disposal_patch.apply",
 ]
 # after_job = ["erpnext_extensions.utils.after_job"]

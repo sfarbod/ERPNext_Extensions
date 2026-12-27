@@ -23,6 +23,8 @@
 
 frappe.ui.form.on("Job Card", {
 	refresh(frm) {
+		// the manufacturing extension has its own button with the full corrective flow
+		if ((frappe.boot.manufacturing_extension || {}).corrective) return;
 		const doc = frm.doc;
 		if (doc.docstatus !== 1) return;
 		if (doc.is_corrective_job_card) return;

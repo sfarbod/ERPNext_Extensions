@@ -130,10 +130,25 @@ def has_short_transferred_material(self):
 	)
 	attributed = get_attributed_transferred_qty_by_item(self.name)
 
+	# ERPNext 16.64 shares rounding across the operation's cards, and a card whose own Required Qty is
+	# covered is not short.
+	shares = hasattr(self, "get_other_job_cards_qty") and hasattr(self, "get_required_qty")
+	other_job_cards_qty = self.get_other_job_cards_qty() if shares else None
+	covered = set()
+	if shares:
+		rows_covered = {}
+		for row in self.items or []:
+			is_covered = flt(attributed.get(row.item_code), 6) >= flt(row.required_qty, 6)
+			rows_covered[row.item_code] = rows_covered.get(row.item_code, True) and is_covered
+		covered = {item_code for item_code, is_covered in rows_covered.items() if is_covered}
+
 	for row in wo_items:
-		if not self.is_own_material(row):
+		if row.item_code in covered or not self.is_own_material(row):
 			continue
-		expected = flt(row.required_qty) / wo_qty * flt(self.for_quantity)
+		if shares:
+			expected = self.get_required_qty(row, wo_qty, other_job_cards_qty)
+		else:
+			expected = flt(row.required_qty) / wo_qty * flt(self.for_quantity)
 		if flt(attributed.get(row.item_code), 6) < flt(expected, 6):
 			return True
 	return False
