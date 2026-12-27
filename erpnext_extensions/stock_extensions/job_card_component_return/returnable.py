@@ -18,15 +18,74 @@ import frappe
 from frappe.utils import flt
 
 from erpnext_extensions.iran_accounting.job_card_stock_rebuild.evidence import build_evidence
+from erpnext_extensions.manufacturing_extension.returns.standing import load_bundles
+
+# Evidence buckets that move component stock in or out of WIP: evidence field and sign.
+_WIP_BUCKETS = {
+	"ISSUE": ("issued", 1),
+	"RETURN": ("returned", -1),
+	"CONSUME": ("consumed", -1),
+	"MATERIAL_ISSUE": ("mi_consumed", -1),
+	"OTHER": ("other", -1),
+}
+
+
+def _evidence_items(job_card: str) -> list[dict]:
+	"""Evidence per item and batch, reading the batches of rows that name them only in a bundle.
+
+	ERPNext's Record Output books consumption that way. Without this the batch looks unconsumed.
+	"""
+	items = {
+		(it.get("item_code") or "", it.get("batch_no") or ""): it
+		for it in build_evidence(job_card).get("items") or []
+	}
+	unbatched = [
+		(it, m)
+		for (_item, batch), it in items.items()
+		if not batch
+		for m in it.get("evidence") or []
+		if m.get("bucket") in _WIP_BUCKETS and m.get("detail_name")
+	]
+	if not unbatched:
+		return list(items.values())
+
+	bundle_of = dict(
+		frappe.get_all(
+			"Stock Entry Detail",
+			filters={
+				"name": ["in", [m["detail_name"] for _it, m in unbatched]],
+				"serial_and_batch_bundle": ["is", "set"],
+			},
+			fields=["name", "serial_and_batch_bundle"],
+			as_list=True,
+		)
+	)
+	bundles = load_bundles(bundle_of.values())
+	for source, movement in unbatched:
+		quantities = defaultdict(float)
+		for entry in (bundles.get(bundle_of.get(movement["detail_name"])) or {}).get("rows", ()):
+			if entry.batch_no:
+				quantities[entry.batch_no] += abs(flt(entry.qty))
+		if not quantities:
+			continue
+		fieldname, sign = _WIP_BUCKETS[movement["bucket"]]
+		source["evidence"] = [m for m in source["evidence"] if m is not movement]
+		for batch, qty in quantities.items():
+			key = (movement["item_code"], batch)
+			target = items.setdefault(key, {"item_code": key[0], "batch_no": batch, "evidence": []})
+			target["evidence"] = [*target["evidence"], {**movement, "batch_no": batch, "qty": qty}]
+			for record, delta in ((source, -qty), (target, qty)):
+				record[fieldname] = flt(record.get(fieldname)) + delta
+				record["wip_remainder"] = flt(record.get("wip_remainder")) + sign * delta
+	return list(items.values())
 
 
 def get_returnable_by_item_batch(job_card: str) -> dict[tuple[str, str], dict]:
 	"""Return map ``(item_code, batch_no) → returnable evidence summary``."""
 	if not job_card:
 		return {}
-	ev = build_evidence(job_card)
 	out: dict[tuple[str, str], dict] = {}
-	for it in ev.get("items") or []:
+	for it in _evidence_items(job_card):
 		item = it.get("item_code") or ""
 		batch = it.get("batch_no") or ""
 		wip_warehouses: set[str] = set()
