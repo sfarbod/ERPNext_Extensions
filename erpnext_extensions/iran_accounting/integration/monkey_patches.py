@@ -657,6 +657,11 @@ def _patch_stock_controller():
 
 	StockController.get_stock_ledger_details = get_stock_ledger_details
 
+	# ERPNext 16.64 builds the preview's serial/batch bundles itself and masks restricted fields, so the
+	# copy below would only break it (``get_columns`` has a fourth argument there).
+	if len(inspect.signature(sc.get_columns).parameters) >= 4:
+		return
+
 	if not getattr(sc, "_iran_original_get_accounting_ledger_preview", None):
 		sc._iran_original_get_accounting_ledger_preview = sc.get_accounting_ledger_preview
 

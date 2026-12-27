@@ -1,0 +1,219 @@
+{
+ "actions": [],
+ "creation": "2026-12-27 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "intro",
+  "features_section",
+  "enable_job_card_flow",
+  "enable_work_order_batch",
+  "enable_item_alternative_rules",
+  "enable_stock_accounts",
+  "enable_job_card_returns",
+  "enable_corrective",
+  "features_column",
+  "enable_disassembly",
+  "enable_job_card_tools",
+  "enable_date_change",
+  "enable_work_order_tools",
+  "enable_stock_entry_tools",
+  "accounts_section",
+  "stock_entry_accounts",
+  "subcontracting_accounts",
+  "voucher_section",
+  "voucher_wip_account_prefixes",
+  "voucher_semi_finished_account_numbers",
+  "voucher_column",
+  "voucher_finished_account_numbers",
+  "voucher_scrap_account_numbers",
+  "stock_entry_export_print_format",
+  "log_section",
+  "cutover_log"
+ ],
+ "fields": [
+  {
+   "fieldname": "intro",
+   "fieldtype": "HTML",
+   "label": "Status"
+  },
+  {
+   "fieldname": "features_section",
+   "fieldtype": "Section Break",
+   "label": "Features"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_job_card_flow",
+   "fieldtype": "Check",
+   "label": "Job Card material flow and Manufacture checks",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_work_order_batch",
+   "fieldtype": "Check",
+   "label": "Work Order batch size and whole-number quantities",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_item_alternative_rules",
+   "fieldtype": "Check",
+   "label": "Item alternatives limited by finished product",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_stock_accounts",
+   "fieldtype": "Check",
+   "label": "Accounts and departments on Stock Entry and Subcontracting Receipt",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_job_card_returns",
+   "fieldtype": "Check",
+   "label": "Component returns from submitted Job Cards",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_corrective",
+   "fieldtype": "Check",
+   "label": "Corrective Job Cards for semi-finished goods",
+   "read_only": 1
+  },
+  {
+   "fieldname": "features_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_disassembly",
+   "fieldtype": "Check",
+   "label": "Disassembly Job Cards and their cost allocation",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_job_card_tools",
+   "fieldtype": "Check",
+   "label": "Job Card split, quantity edit, sync and diagnostics",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_date_change",
+   "fieldtype": "Check",
+   "label": "Posting date change for stock transactions",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_work_order_tools",
+   "fieldtype": "Check",
+   "label": "Work Order batch change, route tracker and consolidated voucher",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_stock_entry_tools",
+   "fieldtype": "Check",
+   "label": "Stock Entry buttons: export, dependencies, item over, issue returns",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accounts_section",
+   "fieldtype": "Section Break",
+   "label": "Accounts"
+  },
+  {
+   "description": "Difference Account for every row of a Stock Entry Type. Manufacture uses the Stock Adjustment Account of the Company, and Material Issue the Item Group default of the row's department.",
+   "fieldname": "stock_entry_accounts",
+   "fieldtype": "Table",
+   "label": "Stock Entry Accounts",
+   "options": "Manufacturing Extension Stock Entry Account"
+  },
+  {
+   "fieldname": "subcontracting_accounts",
+   "fieldtype": "Table",
+   "label": "Subcontracting Receipt Accounts",
+   "options": "Manufacturing Extension Subcontracting Account"
+  },
+  {
+   "fieldname": "voucher_section",
+   "fieldtype": "Section Break",
+   "label": "Consolidated Voucher and Export"
+  },
+  {
+   "fieldname": "voucher_wip_account_prefixes",
+   "fieldtype": "Data",
+   "label": "WIP Account Number Prefixes"
+  },
+  {
+   "description": "Account numbers separated by commas.",
+   "fieldname": "voucher_semi_finished_account_numbers",
+   "fieldtype": "Data",
+   "label": "Semi-Finished Account Numbers"
+  },
+  {
+   "fieldname": "voucher_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Account numbers separated by commas.",
+   "fieldname": "voucher_finished_account_numbers",
+   "fieldtype": "Data",
+   "label": "Finished Goods Account Numbers"
+  },
+  {
+   "description": "Account numbers separated by commas.",
+   "fieldname": "voucher_scrap_account_numbers",
+   "fieldtype": "Data",
+   "label": "Scrap Account Numbers"
+  },
+  {
+   "fieldname": "stock_entry_export_print_format",
+   "fieldtype": "Link",
+   "label": "Stock Entry Export Print Format",
+   "options": "Print Format"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "log_section",
+   "fieldtype": "Section Break",
+   "label": "Cutover Log"
+  },
+  {
+   "fieldname": "cutover_log",
+   "fieldtype": "Code",
+   "label": "Scripts Disabled by the Cutover",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-27 12:00:00",
+ "modified_by": "Administrator",
+ "module": "Manufacturing Extension",
+ "name": "Manufacturing Extension Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

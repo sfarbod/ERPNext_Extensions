@@ -15,15 +15,25 @@ def _is_return(se_row) -> bool:
 	return bool(cint(se_row.get("is_return")) or cint(se_row.get("custom_is_returned")))
 
 
+def _columns(doctype: str, standard: str, optional: str) -> str:
+	"""Column list with the site's custom fields only where they exist."""
+	fields = standard.split() + [name for name in optional.split() if frappe.db.has_column(doctype, name)]
+	return ", ".join(f"`{name}`" for name in fields)
+
+
 def collect_job_card_stock_entries(job_card: str) -> list[dict]:
 	"""Submitted Stock Entries owned by ``Stock Entry.job_card``."""
 	if not job_card:
 		return []
+	columns = _columns(
+		"Stock Entry",
+		"name purpose stock_entry_type docstatus posting_date posting_time work_order job_card is_return "
+		"creation modified fg_completed_qty",
+		"custom_rahkaran_no custom_is_returned",
+	)
 	return frappe.db.sql(
-		"""
-		select name, purpose, stock_entry_type, docstatus, posting_date, posting_time,
-		       work_order, job_card, is_return, creation, modified,
-		       custom_rahkaran_no, custom_is_returned, fg_completed_qty
+		f"""
+		select {columns}
 		from `tabStock Entry`
 		where job_card=%s and docstatus=1
 		order by posting_date, posting_time, creation, name
@@ -34,15 +44,17 @@ def collect_job_card_stock_entries(job_card: str) -> list[dict]:
 
 
 def collect_detail_rows(stock_entry: str) -> list[dict]:
+	columns = _columns(
+		"Stock Entry Detail",
+		"name idx item_code qty transfer_qty uom stock_uom conversion_factor s_warehouse t_warehouse batch_no "
+		"serial_and_batch_bundle is_finished_item job_card_item basic_rate valuation_rate basic_amount amount "
+		"cost_center expense_account",
+		"is_scrap_item secondary_item_type valuation_type custom_output_class custom_output_equivalent_factor "
+		"custom_physical_conversion custom_equivalent_qty custom_common_uom custom_parent_co_product department",
+	)
 	return frappe.db.sql(
-		"""
-		select name, idx, item_code, qty, transfer_qty, uom, stock_uom, conversion_factor,
-		       s_warehouse, t_warehouse, batch_no, serial_and_batch_bundle,
-		       is_finished_item, is_scrap_item, secondary_item_type, valuation_type,
-		       job_card_item, basic_rate, valuation_rate, basic_amount, amount,
-		       custom_output_class, custom_output_equivalent_factor,
-		       custom_physical_conversion, custom_equivalent_qty, custom_common_uom,
-		       custom_parent_co_product, department, cost_center, expense_account
+		f"""
+		select {columns}
 		from `tabStock Entry Detail`
 		where parent=%s
 		order by idx
@@ -160,7 +172,7 @@ def build_evidence(job_card: str, item_filter: str | None = None, batch_filter: 
 				"posting_date": str(se.posting_date),
 				"posting_time": str(se.posting_time),
 				"modified": str(se.modified),
-				"rahkaran": se.custom_rahkaran_no,
+				"rahkaran": se.get("custom_rahkaran_no"),
 				"detail_name": row.name,
 				"idx": row.idx,
 				"item_code": item,
@@ -277,10 +289,14 @@ def build_evidence(job_card: str, item_filter: str | None = None, batch_filter: 
 			["name", "bom_no", "production_item", "wip_warehouse", "fg_warehouse"],
 			as_dict=1,
 		) or {}
+	columns = _columns(
+		"Job Card Item",
+		"name item_code transferred_qty consumed_qty required_qty",
+		"custom_issued_qty custom_returned_qty custom_still_in_wip custom_returnable_qty",
+	)
 	jc_items_fp = frappe.db.sql(
-		"""
-		select name, item_code, transferred_qty, consumed_qty, required_qty,
-		       custom_issued_qty, custom_returned_qty, custom_still_in_wip, custom_returnable_qty
+		f"""
+		select {columns}
 		from `tabJob Card Item` where parent=%s order by idx
 		""",
 		job_card,
