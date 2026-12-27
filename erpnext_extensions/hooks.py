@@ -390,7 +390,9 @@ doc_events = {
 		"on_update": "erpnext_extensions.petty_management.clearance_hooks.on_pm_clearance_update",
 	},
 	"Journal Entry": {
+		"validate": "erpnext_extensions.iran_accounting.journal_entry.round_irr_journal_entry_amounts",
 		"before_submit": [
+			"erpnext_extensions.iran_accounting.journal_entry.before_submit_journal_entry",
 			"erpnext_extensions.petty_management.journal_entry_hooks.on_journal_entry_before_submit",
 		],
 		"on_submit": [
@@ -449,6 +451,10 @@ doc_events = {
 	},
 	"Payment Request": {
 		"validate": "erpnext_extensions.cheque_management.pdc_payment_request_eligibility.validate_payment_request_invoice_ceiling_on_save",
+	},
+	"Exchange Rate Revaluation": {
+		"validate": "erpnext_extensions.iran_accounting.exchange_rate_revaluation.round_irr_exchange_rate_revaluation",
+		"before_submit": "erpnext_extensions.iran_accounting.exchange_rate_revaluation.before_submit_exchange_rate_revaluation",
 	},
 	"Purchase Invoice": {
 		"validate": [
