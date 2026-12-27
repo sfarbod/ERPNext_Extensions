@@ -205,6 +205,10 @@ class TestBatchNaming(ToolTest):
 			batch_naming.set_batch_id(doc)
 		self.assertEqual(doc.batch_id, "9-ITEM-LOT")
 
+	def test_batch_numbers_ignore_higher_imported_ones(self):
+		self.stub(batch_naming, db=SimpleNamespace(count=lambda _doctype: 12))
+		self.assertEqual(batch_naming.get_first_number(), 12)
+
 	def test_other_ids_are_kept(self):
 		self.stub(batch_naming, flags=frappe._dict())
 		for batch_id in ("LOT", "X-ITEM-LOT", "3-ITEM-LOT-2", None):

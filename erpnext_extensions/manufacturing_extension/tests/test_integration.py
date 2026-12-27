@@ -21,6 +21,7 @@ from erpnext.controllers.tests.test_subcontracting_controller import (
 	set_backflush_based_on,
 )
 from erpnext.manufacturing.doctype.job_card.job_card import make_stock_entry as make_transfer
+from erpnext.manufacturing.doctype.job_card.job_card import make_stock_return_entry
 from erpnext.manufacturing.doctype.operation.test_operation import make_operation
 from erpnext.manufacturing.doctype.work_order.test_work_order import make_wo_order_test_record
 from erpnext.manufacturing.doctype.workstation.test_workstation import make_workstation
@@ -167,12 +168,12 @@ class ManufacturingFlow(ERPNextTestSuite):
 		)
 		return frappe.get_doc("Job Card", name)
 
-	def transfer(self, card, qty=None):
+	def transfer(self, card, qty=None, fg_qty=None):
 		entry = make_transfer(card.name)
 		if qty:
 			for row in entry.items:
 				row.qty = qty
-			entry.fg_completed_qty = qty
+			entry.fg_completed_qty = fg_qty or qty
 		self.set_batches(entry)
 		entry.insert()
 		entry.submit()
@@ -236,7 +237,41 @@ class TestNormalFlow(ManufacturingFlow):
 		card.reload()
 		self.assertEqual(card.items[0].custom_returnable_qty, 10)
 
-	def test_left_over_material_blocks_manufacture_until_returned(self):
+	def return_with_core(self, card, qty):
+		"""Create > Return Components, with the quantity lowered to what goes back."""
+		entry = make_stock_return_entry(card.name)
+		self.assertEqual(entry.items[0].t_warehouse, STORES)
+		entry.items[0].qty = qty
+		self.set_batches(entry)
+		entry.insert()
+		entry.submit()
+		card.reload()
+		return entry
+
+	def test_surplus_goes_back_before_the_card_is_submitted(self):
+		card = self.card()
+		self.transfer(card, 12, fg_qty=10)
+		entry = self.return_with_core(card, 2)
+		self.assertEqual(entry.fg_completed_qty, 0)
+		self.assertEqual((card.items[0].transferred_qty, card.items[0].custom_returned_qty), (10, 2))
+		self.assertEqual(card.transferred_qty, 10)
+		self.complete(card, 10)
+		self.manufacture(card)
+		self.assertEqual(card.manufactured_qty, 10)
+
+	def test_surplus_moved_for_more_units_lowers_the_card(self):
+		card = self.card()
+		self.transfer(card, 12)
+		self.assertEqual(self.return_with_core(card, 2).fg_completed_qty, 2)
+		self.assertEqual(card.transferred_qty, 10)
+
+	def test_full_return_clears_the_card(self):
+		card = self.card()
+		self.transfer(card)
+		entry = self.return_with_core(card, 10)
+		self.assertEqual((entry.fg_completed_qty, card.transferred_qty), (10, 0))
+
+	def test_left_over_material_blocks_manufacture(self):
 		card = self.card()
 		self.transfer(card, 12)
 		self.complete(card, 10)
@@ -246,18 +281,9 @@ class TestNormalFlow(ManufacturingFlow):
 		draft.save()
 		self.assertRaisesRegex(frappe.ValidationError, "standing in WIP", draft.submit)
 
-		entry = frappe.get_doc(returns.make_component_return(card.name))
-		self.assertEqual(entry.items[0].qty, 12)
-		entry.items[0].qty = 2
-		entry.items[0].t_warehouse = STORES
+		entry = make_stock_return_entry(card.name)
 		self.set_batches(entry)
-		entry.insert()
-		entry.submit()
-		card.reload()
-		self.assertEqual((card.items[0].transferred_qty, card.items[0].custom_returned_qty), (10, 2))
-		self.assertEqual(card.transferred_qty, 10)
-		frappe.get_doc("Stock Entry", draft.name).submit()
-		self.assertEqual(self.card().manufactured_qty, 10)
+		self.assertRaisesRegex(frappe.ValidationError, "draft Job Card", entry.insert)
 
 	def test_everything_off_leaves_core_alone(self):
 		self.enable()
@@ -298,16 +324,38 @@ class TestReturns(ManufacturingFlow):
 			}
 		]
 
-	def test_selected_return_from_a_submitted_card(self):
+	def test_selected_return_from_a_draft_card(self):
 		card = self.card()
-		self.transfer(card, 12)
-		self.complete(card, 10)
+		self.transfer(card, 12, fg_qty=10)
+		self.assertRaisesRegex(
+			frappe.ValidationError, "returnable", returns.return_selected, self.rows(card, 13), STORES
+		)
+		bundles = frappe.db.count("Serial and Batch Bundle")
 		result = returns.return_selected(self.rows(card, 2), STORES, submit=1)
 		self.assertEqual(result["entries"][0]["docstatus"], 1)
 		card.reload()
+		self.assertEqual((card.items[0].transferred_qty, card.transferred_qty), (10, 10))
+		entry = frappe.get_doc("Stock Entry", result["entries"][0]["name"])
+		self.assertEqual((entry.items[0].batch_no, entry.fg_completed_qty), (self.batch, 0))
+		# one for the transfer itself, none left from the full quantities ERPNext offered
+		self.assertLessEqual(frappe.db.count("Serial and Batch Bundle") - bundles, 2)
+
+	def test_batches_kept_in_bundles(self):
+		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 0)
+		card = self.card()
+		self.transfer(card, 12)
+		result = returns.return_selected(self.rows(card, 2), STORES, submit=1)
+		entry = frappe.get_doc("Stock Entry", result["entries"][0]["name"])
+		self.assertEqual((entry.items[0].batch_no, entry.items[0].qty), (self.batch, 2))
+		card.reload()
 		self.assertEqual(card.items[0].transferred_qty, 10)
+
+	def test_submitted_card_is_refused(self):
+		card = self.card()
+		self.transfer(card, 12)
+		self.complete(card, 10)
 		self.assertRaisesRegex(
-			frappe.ValidationError, "returnable", returns.return_selected, self.rows(card, 11), STORES
+			frappe.ValidationError, "is submitted", returns.return_selected, self.rows(card, 2), STORES
 		)
 
 

@@ -74,7 +74,7 @@
    "default": "0",
    "fieldname": "enable_job_card_returns",
    "fieldtype": "Check",
-   "label": "Component returns from submitted Job Cards",
+   "label": "Component returns from Job Cards",
    "read_only": 1
   },
   {

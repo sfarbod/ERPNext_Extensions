@@ -484,7 +484,7 @@ class TestJobCardComponentReturnV542(unittest.TestCase):
 class TestCoreLegalReturns(unittest.TestCase):
 	"""What the wrap leaves to ERPNext, on both supported Core semantics."""
 
-	def _run(self, *, core_allows_draft, card_docstatus=1, enabled=True, decision=None, wo_status="In Process"):
+	def _run(self, *, core_allows_draft, decision=None, wo_status="In Process"):
 		from erpnext.stock.doctype.stock_entry.stock_entry import StockEntry
 
 		core = MagicMock(return_value="core")
@@ -501,35 +501,26 @@ class TestCoreLegalReturns(unittest.TestCase):
 			)),
 			patch.object(return_patch, "major_minor", return_value="16.64" if core_allows_draft else "16.60"),
 			patch.object(return_patch, "decide_work_order_status_bypass", decide),
-			patch.object(return_patch.frappe.db, "get_value", return_value=card_docstatus),
-			patch("erpnext_extensions.manufacturing_extension.registry.is_enabled", return_value=enabled),
 		):
 			core._ee_jc_return_wrap = False
 			return_patch.apply_patch()
 			StockEntry.validate_work_order_status_for_return(entry)
 		return core.called, decide.called
 
-	def test_submitted_card_uses_the_evidence_check(self):
-		self.assertEqual(self._run(core_allows_draft=True), (False, True))
+	def test_core_with_draft_returns_decides_alone(self):
+		self.assertEqual(self._run(core_allows_draft=True), (True, False))
 
-	def test_draft_and_cancelled_cards_go_to_core(self):
-		for docstatus in (0, 2):
-			self.assertEqual(self._run(core_allows_draft=True, card_docstatus=docstatus), (True, False))
-
-	def test_disabled_feature_goes_to_core(self):
-		self.assertEqual(self._run(core_allows_draft=True, enabled=False), (True, False))
-
-	def test_older_core_does_not_need_the_feature(self):
-		self.assertEqual(self._run(core_allows_draft=False, enabled=False), (False, True))
+	def test_older_core_uses_the_evidence_check(self):
+		self.assertEqual(self._run(core_allows_draft=False), (False, True))
 
 	def test_finished_work_order_skips_the_evidence_check(self):
 		for status in ("Completed", "Closed"):
-			self.assertEqual(self._run(core_allows_draft=True, wo_status=status), (True, False))
+			self.assertEqual(self._run(core_allows_draft=False, wo_status=status), (True, False))
 
 	def test_unproven_return_is_refused(self):
 		blocked = BypassDecision(allow=False, is_attempted_jc_return=True, code="X", message="no evidence")
 		with self.assertRaises(frappe.ValidationError):
-			self._run(core_allows_draft=True, decision=blocked)
+			self._run(core_allows_draft=False, decision=blocked)
 
 
 class TestCanaryPOJOB10492(unittest.TestCase):
@@ -551,12 +542,6 @@ class TestCanaryPOJOB10492(unittest.TestCase):
 			raise unittest.SkipTest(
 				f"{CANARY_JC} / {CANARY_ITEM} has no returnable WIP on this site"
 			)
-
-	def setUp(self):
-		# from 16.62 the bypass also needs its feature switch
-		enabled = patch("erpnext_extensions.manufacturing_extension.registry.is_enabled", return_value=True)
-		enabled.start()
-		self.addCleanup(enabled.stop)
 
 	def test_N31_N32_secondary_unchanged(self):
 		row = frappe.db.get_value(
