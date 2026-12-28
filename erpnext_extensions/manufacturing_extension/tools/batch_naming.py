@@ -49,13 +49,12 @@ def get_last_number() -> int:
 
 
 def get_first_number() -> int:
-	"""Continue after the numbers given so far, which were the number of batches plus one."""
-	highest = frappe.db.sql(
-		"""select max(cast(substring_index(name, '-', 1) as unsigned)) from `tabBatch`
-		where name regexp '^[0-9]+-'
-			and name = concat(substring_index(name, '-', 1), '-', item, '-', custom_batch_no)"""
-	)[0][0]
-	return max(cint(highest), frappe.db.count("Batch"))
+	"""Continue the numbers given so far, which were the number of batches plus one.
+
+	Not the highest number in use: imported batches may carry much higher ones. Numbers already taken are
+	skipped when a batch is inserted.
+	"""
+	return frappe.db.count("Batch")
 
 
 def start_series() -> None:
