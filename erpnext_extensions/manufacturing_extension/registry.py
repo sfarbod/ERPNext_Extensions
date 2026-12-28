@@ -136,7 +136,7 @@ FEATURES: tuple[Feature, ...] = (
 	),
 	Feature(
 		"job_card_returns",
-		"Component returns from submitted Job Cards",
+		"Component returns from Job Cards",
 		server_scripts=("Custom 3 - Job Card Healthy Return", "WIP Return Selected"),
 		client_scripts=("Job Card Return Components",),
 		handlers={("Stock Entry", "before_validate"): ("returns.header.set_return_header",)},

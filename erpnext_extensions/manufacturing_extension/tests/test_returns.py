@@ -176,6 +176,24 @@ class TestReturnSelected(unittest.TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			api._posting_time(card, picks, "manual", "2026-01-01 08:00:00")
 
+	def test_only_cards_core_accepts(self):
+		card = frappe._dict(name="CARD", work_order="WO", docstatus=0)
+		for docstatus, status, accepted in (
+			(0, "In Process", True),
+			(0, "Stopped", False),
+			(1, "In Process", False),
+			(1, "Completed", True),
+			(1, "Closed", True),
+			(2, "In Process", False),
+		):
+			card.docstatus = docstatus
+			with self.subTest(docstatus=docstatus, status=status):
+				with patch.object(api.frappe, "db", SimpleNamespace(get_value=lambda *_a, s=status: s)):
+					if accepted:
+						api._check_card(card)
+					else:
+						self.assertRaises(frappe.ValidationError, api._check_card, card)
+
 	def test_creating_needs_permission(self):
 		with (
 			patch.object(api, "require"),

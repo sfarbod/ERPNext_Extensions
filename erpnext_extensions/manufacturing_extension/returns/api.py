@@ -1,6 +1,10 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
 # License: MIT
-"""Component returns from Job Cards, one card at a time or for rows picked in a report."""
+"""Returns for rows picked in a report, made with ERPNext's own Job Card return.
+
+``make_stock_return_entry`` (Create > Return Components) builds the entry. This only keeps the picked
+quantities and batches, for the cards ERPNext accepts a return from.
+"""
 
 from __future__ import annotations
 
@@ -10,9 +14,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt, get_datetime
 
-from erpnext_extensions.manufacturing_extension.common import TOLERANCE, TRANSFER, lock
+from erpnext_extensions.manufacturing_extension.common import TOLERANCE, lock
 from erpnext_extensions.manufacturing_extension.registry import is_enabled, require
-from erpnext_extensions.manufacturing_extension.returns.header import returned_fg_qty
 from erpnext_extensions.manufacturing_extension.returns.standing import (
 	Standing,
 	cards_supplied_from,
@@ -20,28 +23,7 @@ from erpnext_extensions.manufacturing_extension.returns.standing import (
 )
 
 FEATURE = "job_card_returns"
-
-
-@frappe.whitelist()
-def make_component_return(job_card: str) -> dict:
-	"""Unsaved return of everything still in WIP. The user picks the destination warehouses."""
-	require(FEATURE)
-	frappe.has_permission("Stock Entry", "create", throw=True)
-	card = frappe.get_doc("Job Card", job_card)
-	card.check_permission("read")
-	_check_card(card)
-
-	picks = [(standing, standing.qty) for standing in standing_in_wip([card.name])]
-	if not picks:
-		reason = "already been returned"
-		if any(flt(row.consumed_qty) > 0 for row in card.items):
-			reason = "either been consumed by the Manufacture or already returned"
-		frappe.throw(
-			f"Nothing is left in WIP for Job Card {card.name} — every transferred quantity has {reason}."
-		)
-	entry = _build_return(card, picks)
-	entry.remarks = f"Healthy material return from Job Card {card.name}"
-	return entry.as_dict()
+COPIED_FIELDS = ("item_code", "item_name", "description", "expense_account", "cost_center")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -189,15 +171,19 @@ def _lock_cards(names) -> dict:
 
 
 def _check_card(card) -> None:
+	"""The cards ERPNext accepts a return from: draft ones, and those of a finished Work Order."""
 	if card.docstatus == 2:
 		frappe.throw(f"Job Card {card.name} is cancelled.")
 	status = card.work_order and frappe.db.get_value("Work Order", card.work_order, "status")
-	# a Closed order accepts returns; a Stopped one accepts nothing
 	if status in ("Stopped", "Cancelled"):
 		frappe.throw(
 			f"Job Card {card.name} belongs to Work Order {card.work_order}, which is {status}: ERPNext "
-			"allows no transaction against it. Re-open the Work Order first (or return the material with a "
-			"plain Material Transfer without Job Card link)."
+			"allows no transaction against it. Re-open the Work Order first."
+		)
+	if card.docstatus == 1 and status not in ("Completed", "Closed"):
+		frappe.throw(
+			f"Job Card {card.name} is submitted. Return its components before submitting it, or after "
+			f"Work Order {card.work_order} is Completed or Closed."
 		)
 
 
@@ -257,23 +243,24 @@ def _posting_time(card, picks, mode, manual):
 	return posted_on
 
 
-def _build_return(card, picks: list[tuple[Standing, float]], target_warehouse: str | None = None):
-	entry = frappe.new_doc("Stock Entry")
-	entry.company = card.company
-	entry.purpose = TRANSFER
-	entry.set_stock_entry_type()
-	entry.is_return = 1
-	entry.work_order = card.work_order
-	entry.job_card = card.name
-	entry.from_bom = 0
+def _build_return(card, picks: list[tuple[Standing, float]], target_warehouse: str):
+	from erpnext.manufacturing.doctype.job_card.job_card import make_stock_return_entry
 
-	returned = defaultdict(float)
+	entry = make_stock_return_entry(card.name)
+	offered = {}
+	for row in entry.items:
+		offered.setdefault((row.item_code, row.s_warehouse), row)
+		offered.setdefault(row.item_code, row)
+	bundles = {row.serial_and_batch_bundle for row in entry.items if row.serial_and_batch_bundle}
+
+	entry.set("items", [])
 	for standing, qty in picks:
-		returned[standing.job_card_item] += qty
-		row = entry.append(
-			"items",
+		source = offered.get((standing.item_code, standing.warehouse)) or offered.get(standing.item_code)
+		if not source:
+			frappe.throw(f"ERPNext has nothing of {standing.item_code} to return for Job Card {card.name}.")
+		row = entry.append("items", {field: source.get(field) for field in COPIED_FIELDS})
+		row.update(
 			{
-				"item_code": standing.item_code,
 				"original_item": standing.original_item,
 				"qty": qty,
 				"transfer_qty": qty,
@@ -283,12 +270,15 @@ def _build_return(card, picks: list[tuple[Standing, float]], target_warehouse: s
 				"s_warehouse": standing.warehouse,
 				"t_warehouse": target_warehouse,
 				"job_card_item": standing.job_card_item,
-			},
+			}
 		)
 		if standing.department:
 			row.department = standing.department
 		if standing.batch_no:
 			row.use_serial_batch_fields = 1
 			row.batch_no = standing.batch_no
-	entry.fg_completed_qty = returned_fg_qty(card, returned)
+
+	# drafts ERPNext made for the full quantities; the picked rows name their batch instead
+	for bundle in bundles:
+		frappe.delete_doc("Serial and Batch Bundle", bundle, ignore_permissions=True, force=True)
 	return entry

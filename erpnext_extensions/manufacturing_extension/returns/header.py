@@ -46,12 +46,12 @@ def returned_fg_qty(card, returned: dict[str, float]) -> float:
 
 
 def set_return_header(doc) -> None:
-	"""Keep the header right when the user edits the rows of a return from a submitted card."""
+	"""ERPNext offers the full quantity; take off only what the returned rows leave uncovered."""
 	if doc.purpose != TRANSFER or not cint(doc.is_return) or not doc.job_card:
 		return
 	header = job_card_header(doc)
 	# corrective and disassembly cards count their main input instead
-	if not header or header.docstatus != 1 or is_linked_corrective(header):
+	if not header or is_linked_corrective(header):
 		return
 	returned = defaultdict(float)
 	for row in doc.items:

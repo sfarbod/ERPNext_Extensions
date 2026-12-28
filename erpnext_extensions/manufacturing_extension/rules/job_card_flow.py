@@ -424,7 +424,8 @@ def _manufacture_problems(doc, card, materials):
 	if left_over:
 		yield (
 			f"Job Card {card.name} would close with material still standing in WIP: {', '.join(left_over)}. "
-			"Send it back with Return Components, or consume it on this Manufacture."
+			"Consume it on this Manufacture. Surplus goes back with Create > Return Components before the "
+			"Job Card is submitted, or once the Work Order is Completed or Closed."
 		)
 
 
