@@ -60,6 +60,7 @@ FEATURES: tuple[Feature, ...] = (
 		handlers={
 			("Stock Entry", "before_validate"): (
 				"rules.job_card_flow.link_transfer_rows",
+				"rules.job_card_flow.set_transfer_header",
 				"rules.job_card_flow.copy_dimensions_from_transfers",
 				"rules.job_card_flow.follow_transfer_posting",
 				"rules.job_card_flow.batch_product_rejects",
@@ -76,7 +77,11 @@ FEATURES: tuple[Feature, ...] = (
 			("Stock Entry", "on_submit"): ("rules.job_card_flow.update_material_balance",),
 			("Stock Entry", "before_cancel"): ("rules.job_card_flow.guard_transfer_cancel",),
 			("Stock Entry", "on_cancel"): ("rules.job_card_flow.update_material_balance",),
-			("Job Card", "before_validate"): ("rules.job_card_flow.copy_alternative_flag",),
+			("Job Card", "before_validate"): (
+				"rules.job_card_flow.copy_alternative_flag",
+				"rules.job_card_flow.restore_header_qty",
+			),
+			("Job Card", "before_submit"): ("rules.job_card_flow.check_output_units",),
 			("Job Card", "validate"): (
 				"rules.job_card_flow.validate_secondary_types",
 				"rules.job_card_flow.round_required_qty",
@@ -139,7 +144,14 @@ FEATURES: tuple[Feature, ...] = (
 		"Component returns from Job Cards",
 		server_scripts=("Custom 3 - Job Card Healthy Return", "WIP Return Selected"),
 		client_scripts=("Job Card Return Components",),
-		handlers={("Stock Entry", "before_validate"): ("returns.header.set_return_header",)},
+		handlers={
+			("Stock Entry", "before_validate"): (
+				"returns.components.link_return_rows",
+				"returns.header.set_return_header",
+			),
+			("Stock Entry", "validate"): ("returns.components.check_return_balance",),
+			("Stock Entry", "before_submit"): ("returns.components.check_return_balance",),
+		},
 	),
 	Feature(
 		"corrective",

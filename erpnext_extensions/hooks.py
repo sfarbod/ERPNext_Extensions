@@ -662,6 +662,10 @@ override_whitelisted_methods = {
 	"espad_wo_accounting_voucher": (
 		"erpnext_extensions.manufacturing_extension.tools.consolidated_voucher.get_voucher_for_print_format"
 	),
+	# Create > Return Components on the Job Card; ERPNext's own rows until the feature is switched on.
+	"erpnext.manufacturing.doctype.job_card.job_card.make_stock_return_entry": (
+		"erpnext_extensions.manufacturing_extension.returns.components.make_stock_return_entry"
+	),
 	"frappe.model.workflow.apply_workflow": "erpnext_extensions.petty_management.workflow_hooks.apply_workflow",
 	# PDC: workflow toolbar calls can_cancel_document(doctype) with no per-doctype hook in Frappe.
 	# Implementation returns False only for Post Dated Cheque and delegates others to native Frappe

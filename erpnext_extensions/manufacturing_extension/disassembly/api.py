@@ -8,6 +8,7 @@ import frappe
 from frappe.utils import cstr, nowdate, nowtime
 
 from erpnext_extensions.manufacturing_extension.common import TOLERANCE, lock
+from erpnext_extensions.manufacturing_extension.corrective.costs import add_card_cost
 from erpnext_extensions.manufacturing_extension.disassembly import core, costing
 from erpnext_extensions.manufacturing_extension.disassembly.core import FLAG, MANUFACTURE
 from erpnext_extensions.manufacturing_extension.registry import require
@@ -81,8 +82,9 @@ def create_card(job_card: str, operation: str) -> dict:
 def make_manufacture(job_card: str) -> dict:
 	"""The card's Manufacture: the open one if there is one, else an unsaved draft.
 
-	Saving and submitting the draft runs all costing, batch and accounting rules, so no rates or
-	additional costs are set here.
+	Saving and submitting the draft runs all costing, batch and accounting rules, so no rates are set
+	here. The card's own time is its overhead, as on a corrective card; without it, the next finished
+	good of the Work Order would carry it.
 	"""
 	require(FEATURE)
 	frappe.has_permission("Stock Entry", "create", throw=True)
@@ -100,6 +102,7 @@ def make_manufacture(job_card: str) -> dict:
 	state = core.get_movements(card)
 	entry = _new_manufacture(card)
 	_append_rows(entry, card, state)
+	_append_card_cost(entry, card)
 	entry.set_transfer_qty()
 	core.check_entry(entry, card)
 	return {"doc": entry.as_dict()}
@@ -269,6 +272,16 @@ def _append_rows(entry, card, state: core.Movements) -> None:
 			**output_dimensions,
 		)
 	_copy_header_fields(entry, state)
+
+
+def _append_card_cost(entry, card) -> None:
+	add_card_cost(entry, card)
+	dimensions = next((row for row in entry.items if row.s_warehouse), None)
+	for row in entry.additional_costs:
+		for fieldname in ("department", "cost_center"):
+			value = entry.get(fieldname) or (dimensions and dimensions.get(fieldname))
+			if value and row.meta.has_field(fieldname) and not row.get(fieldname):
+				row.set(fieldname, value)
 
 
 def _scrap_warehouse(card) -> str:

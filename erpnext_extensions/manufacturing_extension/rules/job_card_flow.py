@@ -26,6 +26,9 @@ from erpnext_extensions.manufacturing_extension.common import (
 	posting_datetime,
 	throw_rtl,
 )
+from erpnext_extensions.stock_extensions.job_card_alternative_transfer.attribution import (
+	get_attributed_transferred_qty_by_item,
+)
 
 CANCELLED_STATES = ("Cancelled", "Canceled", "کنسل شده", "لغو شده")
 
@@ -100,6 +103,35 @@ def _add_substitutes(card, missing: dict) -> None:
 		)
 	job_card.flags.ignore_permissions = True
 	job_card.save()
+
+
+def set_transfer_header(doc) -> None:
+	"""Finished Good Quantity of a transfer that was saved without one.
+
+	ERPNext adds it up as the card's transferred quantity, and a card where that is 0 cannot be saved or
+	submitted although its materials were moved. The form fills it; other ways to make the entry may not.
+	"""
+	if doc.purpose != TRANSFER or cint(doc.is_return) or not doc.job_card or flt(doc.fg_completed_qty):
+		return
+	if not _normal_card(doc):
+		return
+	card = frappe.get_doc("Job Card", doc.job_card)
+	moved = defaultdict(float, get_attributed_transferred_qty_by_item(card.name))
+	for row in doc.items:
+		moved[row.original_item or row.item_code] += flt(row.qty) * flt(row.conversion_factor or 1)
+	doc.fg_completed_qty = _uncounted_units(card, moved)
+
+
+def _uncounted_units(card, moved: dict[str, float]) -> float:
+	"""Units the moved materials cover beyond the card's transferred quantity."""
+	required = defaultdict(float)
+	for row in card.items:
+		required[row.item_code] += max(flt(row.required_qty), 0.0)
+	covers = [flt(card.for_quantity) * moved.get(item, 0.0) / qty for item, qty in required.items() if qty]
+	if not covers:
+		return 0.0
+	units = min(min(covers), flt(card.for_quantity)) - flt(card.transferred_qty)
+	return max(flt(units, frappe.get_precision("Stock Entry", "fg_completed_qty")), 0.0)
 
 
 def copy_dimensions_from_transfers(doc) -> None:
@@ -526,6 +558,82 @@ def copy_alternative_flag(doc) -> None:
 	for row in doc.items:
 		if row.item_code in allowed:
 			row.allow_alternative_item = allowed[row.item_code]
+
+
+def restore_header_qty(doc) -> None:
+	"""Count transfers that were submitted without a Finished Good Quantity (see ``set_transfer_header``)."""
+	if (
+		doc.docstatus == 2
+		or doc.is_new()
+		or not doc.track_semi_finished_goods
+		or is_linked_corrective(doc)
+		or not doc.items
+		or flt(frappe.db.get_value("Job Card", doc.name, "transferred_qty"))
+	):
+		return
+	entries = frappe.get_all(
+		"Stock Entry",
+		filters={"job_card": doc.name, "docstatus": 1, "purpose": TRANSFER},
+		fields=["name", "is_return", "fg_completed_qty"],
+		order_by="creation desc",
+	)
+	# a card whose entries carry quantities that cancel out was returned on purpose
+	if not entries or any(flt(row.fg_completed_qty) for row in entries):
+		return
+	doc.transferred_qty = 0
+	units = _uncounted_units(doc, get_attributed_transferred_qty_by_item(doc.name))
+	last_transfer = next((row.name for row in entries if not cint(row.is_return)), None)
+	if not units or not last_transfer:
+		return
+	frappe.db.set_value("Stock Entry", last_transfer, "fg_completed_qty", units, update_modified=False)
+	doc.transferred_qty = units
+	doc.add_comment("Info", f"Finished quantity {flt(units, 6)} set on earlier transfer {last_transfer}")
+
+
+def check_output_units(doc) -> None:
+	"""before_submit: refuse outputs the Manufacture could not cost, while the card can still be changed."""
+	from erpnext_extensions.iran_accounting import manufacture_stage_costing as costing
+	from erpnext_extensions.iran_accounting.rounding import is_irr_company
+	from erpnext_extensions.iran_accounting.scrap_costing import STAGE_SECONDARY_TYPES
+
+	if doc.get("custom_disassembly_job_card") or not doc.finished_good or not is_irr_company(doc.company):
+		return
+	outputs = [
+		row
+		for row in doc.secondary_items
+		if row.secondary_item_type in STAGE_SECONDARY_TYPES and row.item_code != doc.finished_good
+	]
+	valued_by_bom = {row.bom_secondary_item for row in outputs if row.get("bom_secondary_item")}
+	if valued_by_bom:
+		valued_by_bom = set(
+			frappe.get_all(
+				"BOM Secondary Item",
+				filters={"name": ["in", list(valued_by_bom)], "valuation_type": ["is", "set"]},
+				pluck="name",
+			)
+		)
+	outputs = [row for row in outputs if row.get("bom_secondary_item") not in valued_by_bom]
+	if not outputs or all(flt(row.get(costing.EQUIV_FACTOR_FIELD)) > 0 for row in outputs):
+		return
+	finished = frappe._dict(item_code=doc.finished_good, is_finished_item=1)
+	rows = [frappe._dict(item_code=row.item_code, stock_uom=row.stock_uom) for row in outputs]
+	if costing.resolve_common_uom([finished, *rows]):
+		return
+
+	unit = frappe.get_cached_value("Item", doc.finished_good, "stock_uom")
+	lines = "".join(
+		f"<li>{escape_html(row.item_code)} ({escape_html(cstr(row.stock_uom))})</li>"
+		for row in outputs
+		if flt(row.get(costing.EQUIV_FACTOR_FIELD)) <= 0
+	)
+	frappe.throw(
+		f"These outputs have no conversion to {escape_html(unit)}, the unit of {escape_html(doc.finished_good)}, "
+		f"so the production cost cannot be shared:<ul>{lines}</ul>"
+		f"Do one of these, then submit again:<br>1. In the Item's UOM table add {escape_html(unit)}, with how "
+		f"many {escape_html(unit)} one unit of the output fills (1 ml into 1.2 ml syringes: 0.833333).<br>"
+		"2. Or enter the same number as Output Equivalent Factor on the Secondary Items row.",
+		title="Output cannot be costed",
+	)
 
 
 def round_required_qty(doc) -> None:
