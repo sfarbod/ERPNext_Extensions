@@ -596,18 +596,52 @@ class TestOutputUnits(ManufacturingFlow):
 		self.complete(card, 9)
 		return card
 
-	def test_refused_before_the_card_is_submitted(self):
-		self.assertRaisesRegex(frappe.ValidationError, "no conversion to", self.finish)
-
-	def test_a_factor_or_a_conversion_is_enough(self):
-		self.assertEqual(self.finish(factor=0.5).docstatus, 1)
-
-	def test_a_conversion_is_enough(self):
+	def add_conversion(self, factor=0.5):
 		item = frappe.get_doc("Item", self.bulk)
-		unit = frappe.db.get_value("Item", self.sfg, "stock_uom")
-		item.append("uoms", {"uom": unit, "conversion_factor": 0.5})
+		item.append(
+			"uoms", {"uom": frappe.db.get_value("Item", self.sfg, "stock_uom"), "conversion_factor": factor}
+		)
 		item.save()
+
+	def warnings(self):
+		return [m for m in frappe.get_message_log() if "no conversion to" in str(m)]
+
+	def test_missing_conversion_warns_and_does_not_stop_the_card(self):
+		frappe.clear_messages()
 		self.assertEqual(self.finish().docstatus, 1)
+		self.assertEqual(len(self.warnings()), 1)
+
+	def test_conversion_needs_no_factor(self):
+		self.add_conversion()
+		frappe.clear_messages()
+		self.assertEqual(self.finish().docstatus, 1)
+		self.assertFalse(self.warnings())
+
+	def test_factor_beside_a_conversion_is_dropped(self):
+		self.add_conversion()
+		self.assertEqual(self.finish(factor=0.5).secondary_items[0].custom_output_equivalent_factor, 0)
+
+	def test_factor_without_a_conversion_is_kept(self):
+		self.assertEqual(self.finish(factor=0.5).secondary_items[0].custom_output_equivalent_factor, 0.5)
+
+	def test_card_submitted_with_a_factor_is_shared_by_the_conversion(self):
+		"""9 units and 3 litres at half a unit each: 1.5 of 10.5, not 0.75 of 9.75."""
+		self.add_conversion()
+		card = self.finish()
+		frappe.db.set_value(
+			"Job Card Secondary Item", card.secondary_items[0].name, "custom_output_equivalent_factor", 0.5
+		)
+		entry = frappe.get_doc(card.reload().make_stock_entry_for_semi_fg_item(auto_submit=False))
+		entry.save()
+		row = next(r for r in entry.items if r.item_code == self.bulk)
+		self.assertEqual(row.custom_output_equivalent_factor, 1)
+		stage = [r for r in entry.items if r.t_warehouse and not r.s_warehouse]
+		unit = stage_costing.resolve_common_uom(stage)
+		shares = {
+			r.item_code: stage_costing.equivalent_qty_for_row(r, unit, require_physical=True)[0]
+			for r in stage
+		}
+		self.assertEqual(shares[self.bulk], 1.5)
 
 
 class TestReferenceFactor(ManufacturingFlow):
