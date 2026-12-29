@@ -64,6 +64,7 @@ FEATURES: tuple[Feature, ...] = (
 				"rules.job_card_flow.copy_dimensions_from_transfers",
 				"rules.job_card_flow.follow_transfer_posting",
 				"rules.job_card_flow.batch_product_rejects",
+				"rules.job_card_flow.share_cost_by_conversion",
 			),
 			("Stock Entry", "validate"): (
 				"rules.job_card_flow.require_manufacturing_reference",
@@ -80,8 +81,9 @@ FEATURES: tuple[Feature, ...] = (
 			("Job Card", "before_validate"): (
 				"rules.job_card_flow.copy_alternative_flag",
 				"rules.job_card_flow.restore_header_qty",
+				"rules.job_card_flow.drop_entered_factors",
 			),
-			("Job Card", "before_submit"): ("rules.job_card_flow.check_output_units",),
+			("Job Card", "before_submit"): ("rules.job_card_flow.warn_missing_conversion",),
 			("Job Card", "validate"): (
 				"rules.job_card_flow.validate_secondary_types",
 				"rules.job_card_flow.round_required_qty",

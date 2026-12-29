@@ -129,6 +129,7 @@ doctype_js = {
 		"stock_extensions/public/js/job_card_alternative_transfer.js",
 		"manufacturing_extension/public/js/job_card_corrective.js",
 		"manufacturing_extension/public/js/job_card_disassembly.js",
+		"manufacturing_extension/public/js/job_card_outputs.js",
 		"manufacturing_extension/public/js/job_card_tools.js",
 	],
 	"Work Order": [
