@@ -590,49 +590,107 @@ def restore_header_qty(doc) -> None:
 	doc.add_comment("Info", f"Finished quantity {flt(units, 6)} set on earlier transfer {last_transfer}")
 
 
-def check_output_units(doc) -> None:
-	"""before_submit: refuse outputs the Manufacture could not cost, while the card can still be changed."""
-	from erpnext_extensions.iran_accounting import manufacture_stage_costing as costing
-	from erpnext_extensions.iran_accounting.rounding import is_irr_company
+def _costed_outputs(doc) -> list:
+	"""Co- and by-products that take a share of the cost; one valued by its BOM row does not."""
 	from erpnext_extensions.iran_accounting.scrap_costing import STAGE_SECONDARY_TYPES
 
-	if doc.get("custom_disassembly_job_card") or not doc.finished_good or not is_irr_company(doc.company):
-		return
 	outputs = [
 		row
 		for row in doc.secondary_items
 		if row.secondary_item_type in STAGE_SECONDARY_TYPES and row.item_code != doc.finished_good
 	]
-	valued_by_bom = {row.bom_secondary_item for row in outputs if row.get("bom_secondary_item")}
-	if valued_by_bom:
-		valued_by_bom = set(
+	bom_rows = {row.bom_secondary_item for row in outputs if row.get("bom_secondary_item")}
+	if bom_rows:
+		valued = set(
 			frappe.get_all(
 				"BOM Secondary Item",
-				filters={"name": ["in", list(valued_by_bom)], "valuation_type": ["is", "set"]},
+				filters={"name": ["in", list(bom_rows)], "valuation_type": ["is", "set"]},
 				pluck="name",
 			)
 		)
-	outputs = [row for row in outputs if row.get("bom_secondary_item") not in valued_by_bom]
-	if not outputs or all(flt(row.get(costing.EQUIV_FACTOR_FIELD)) > 0 for row in outputs):
-		return
-	finished = frappe._dict(item_code=doc.finished_good, is_finished_item=1)
-	rows = [frappe._dict(item_code=row.item_code, stock_uom=row.stock_uom) for row in outputs]
-	if costing.resolve_common_uom([finished, *rows]):
-		return
+		outputs = [row for row in outputs if row.get("bom_secondary_item") not in valued]
+	return outputs
 
-	unit = frappe.get_cached_value("Item", doc.finished_good, "stock_uom")
-	lines = "".join(
-		f"<li>{escape_html(row.item_code)} ({escape_html(cstr(row.stock_uom))})</li>"
-		for row in outputs
-		if flt(row.get(costing.EQUIV_FACTOR_FIELD)) <= 0
+
+def _share_a_unit(finished_good, rows) -> bool:
+	from erpnext_extensions.iran_accounting.manufacture_stage_costing import resolve_common_uom
+
+	finished = frappe._dict(item_code=finished_good, is_finished_item=1)
+	return bool(
+		resolve_common_uom(
+			[finished, *(frappe._dict(item_code=row.item_code, stock_uom=row.stock_uom) for row in rows)]
+		)
 	)
-	frappe.throw(
-		f"These outputs have no conversion to {escape_html(unit)}, the unit of {escape_html(doc.finished_good)}, "
-		f"so the production cost cannot be shared:<ul>{lines}</ul>"
-		f"Do one of these, then submit again:<br>1. In the Item's UOM table add {escape_html(unit)}, with how "
-		f"many {escape_html(unit)} one unit of the output fills (1 ml into 1.2 ml syringes: 0.833333).<br>"
-		"2. Or enter the same number as Output Equivalent Factor on the Secondary Items row.",
-		title="Output cannot be costed",
+
+
+def drop_entered_factors(doc) -> None:
+	"""Job Card, before_validate: where the items convert, the conversion alone sets the cost shares.
+
+	The factor multiplies the conversion, so entering the same number again counts it twice. Only
+	disassembly cards work with factors, which they calculate themselves.
+	"""
+	from erpnext_extensions.iran_accounting.manufacture_stage_costing import EQUIV_FACTOR_FIELD
+
+	if doc.docstatus == 2 or doc.get("custom_disassembly_job_card") or not doc.finished_good:
+		return
+	entered = [row for row in doc.secondary_items if flt(row.get(EQUIV_FACTOR_FIELD))]
+	if entered and _share_a_unit(doc.finished_good, _costed_outputs(doc)):
+		for row in entered:
+			row.set(EQUIV_FACTOR_FIELD, 0)
+
+
+def share_cost_by_conversion(doc) -> None:
+	"""Stock Entry, before_validate: the same for the Manufacture of a card submitted with a factor."""
+	from erpnext_extensions.iran_accounting.manufacture_stage_costing import EQUIV_FACTOR_FIELD
+	from erpnext_extensions.iran_accounting.scrap_costing import STAGE_SECONDARY_TYPES
+
+	if doc.purpose != "Manufacture" or doc.docstatus == 2:
+		return
+	card = job_card_header(doc)
+	if not card or card.custom_disassembly_job_card or not card.finished_good:
+		return
+	outputs = [
+		row
+		for row in doc.items
+		if row.t_warehouse and not row.s_warehouse and row.secondary_item_type in STAGE_SECONDARY_TYPES
+	]
+	if not outputs or not _share_a_unit(card.finished_good, outputs):
+		return
+	for row in outputs:
+		in_bom = row.bom_secondary_item and frappe.db.get_value(
+			"BOM Secondary Item", row.bom_secondary_item, EQUIV_FACTOR_FIELD
+		)
+		row.set(EQUIV_FACTOR_FIELD, flt(in_bom) or 1)
+
+
+def warn_missing_conversion(doc) -> None:
+	"""before_submit: name the items whose conversion the Manufacture will need.
+
+	It belongs on the Item and is entered once, so whoever reports production is not stopped by it.
+	"""
+	from erpnext_extensions.iran_accounting.manufacture_stage_costing import EQUIV_FACTOR_FIELD
+	from erpnext_extensions.iran_accounting.rounding import is_irr_company
+
+	if doc.get("custom_disassembly_job_card") or not doc.finished_good or not is_irr_company(doc.company):
+		return
+	outputs = _costed_outputs(doc)
+	if not outputs or _share_a_unit(doc.finished_good, outputs):
+		return
+	missing = [row for row in outputs if flt(row.get(EQUIV_FACTOR_FIELD)) <= 0]
+	if not missing:
+		return
+	unit = escape_html(cstr(frappe.get_cached_value("Item", doc.finished_good, "stock_uom")))
+	lines = "".join(
+		f"<li>{escape_html(row.item_code)} ({escape_html(cstr(row.stock_uom))})</li>" for row in missing
+	)
+	frappe.msgprint(
+		f"These items have no conversion to {unit}, the unit of {escape_html(doc.finished_good)}. The "
+		f"Manufacture entry cannot be made until it is added:<ul>{lines}</ul>"
+		f"Ask whoever maintains Items to add {unit} once in the item's UOM table, with how many {unit} one "
+		"unit of the item fills (1 ml into 1.2 ml syringes: 0.833333). Nothing has to be entered on the "
+		"Job Card.",
+		title="Unit conversion missing on the Item",
+		indicator="orange",
 	)
 
 
