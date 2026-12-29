@@ -16,6 +16,7 @@ from frappe.utils import cint, cstr, flt, get_datetime
 
 from erpnext_extensions.manufacturing_extension.common import TOLERANCE, lock
 from erpnext_extensions.manufacturing_extension.registry import is_enabled, require
+from erpnext_extensions.manufacturing_extension.returns.components import fill_rows
 from erpnext_extensions.manufacturing_extension.returns.standing import (
 	Standing,
 	cards_supplied_from,
@@ -23,7 +24,6 @@ from erpnext_extensions.manufacturing_extension.returns.standing import (
 )
 
 FEATURE = "job_card_returns"
-COPIED_FIELDS = ("item_code", "item_name", "description", "expense_account", "cost_center")
 
 
 @frappe.whitelist(methods=["POST"])
@@ -247,38 +247,5 @@ def _build_return(card, picks: list[tuple[Standing, float]], target_warehouse: s
 	from erpnext.manufacturing.doctype.job_card.job_card import make_stock_return_entry
 
 	entry = make_stock_return_entry(card.name)
-	offered = {}
-	for row in entry.items:
-		offered.setdefault((row.item_code, row.s_warehouse), row)
-		offered.setdefault(row.item_code, row)
-	bundles = {row.serial_and_batch_bundle for row in entry.items if row.serial_and_batch_bundle}
-
-	entry.set("items", [])
-	for standing, qty in picks:
-		source = offered.get((standing.item_code, standing.warehouse)) or offered.get(standing.item_code)
-		if not source:
-			frappe.throw(f"ERPNext has nothing of {standing.item_code} to return for Job Card {card.name}.")
-		row = entry.append("items", {field: source.get(field) for field in COPIED_FIELDS})
-		row.update(
-			{
-				"original_item": standing.original_item,
-				"qty": qty,
-				"transfer_qty": qty,
-				"uom": standing.stock_uom,
-				"stock_uom": standing.stock_uom,
-				"conversion_factor": 1,
-				"s_warehouse": standing.warehouse,
-				"t_warehouse": target_warehouse,
-				"job_card_item": standing.job_card_item,
-			}
-		)
-		if standing.department:
-			row.department = standing.department
-		if standing.batch_no:
-			row.use_serial_batch_fields = 1
-			row.batch_no = standing.batch_no
-
-	# drafts ERPNext made for the full quantities; the picked rows name their batch instead
-	for bundle in bundles:
-		frappe.delete_doc("Serial and Batch Bundle", bundle, ignore_permissions=True, force=True)
+	fill_rows(entry, picks, target_warehouse)
 	return entry

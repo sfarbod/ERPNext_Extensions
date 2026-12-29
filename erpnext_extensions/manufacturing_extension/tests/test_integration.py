@@ -34,6 +34,7 @@ from erpnext.subcontracting.doctype.subcontracting_order.subcontracting_order im
 from erpnext.tests.utils import ERPNextTestSuite
 from frappe.utils import add_days, flt, now_datetime, nowdate
 
+from erpnext_extensions.iran_accounting import manufacture_stage_costing as stage_costing
 from erpnext_extensions.iran_accounting.integration import bootstrap
 from erpnext_extensions.manufacturing_extension import custom_fields, cutover
 from erpnext_extensions.manufacturing_extension.corrective import api as corrective
@@ -41,6 +42,7 @@ from erpnext_extensions.manufacturing_extension.corrective.required_items import
 from erpnext_extensions.manufacturing_extension.disassembly import api as disassembly
 from erpnext_extensions.manufacturing_extension.registry import FEATURES, SETTINGS
 from erpnext_extensions.manufacturing_extension.returns import api as returns
+from erpnext_extensions.manufacturing_extension.returns import components
 from erpnext_extensions.manufacturing_extension.tools import (
 	batch_change,
 	batch_naming,
@@ -50,6 +52,9 @@ from erpnext_extensions.manufacturing_extension.tools import (
 	job_card_split,
 	job_card_sync,
 	stock_entry_repack,
+)
+from erpnext_extensions.stock_extensions.job_card_alternative_transfer.attribution import (
+	materials_fully_transferred,
 )
 
 COMPANY = "_Test Company"
@@ -81,6 +86,16 @@ class ManufacturingFlow(ERPNextTestSuite):
 		# as entries made in the desk do: the batch stands on the row
 		frappe.db.set_single_value("Stock Settings", "use_serial_batch_fields", 1)
 		self.make_work_order()
+
+	def set_hour_rate(self, rate):
+		"""Charged to one account: the test company names no operating cost account."""
+		workstation = frappe.get_doc("Workstation", "_Test Workstation A")
+		workstation.db_set("hour_rate", rate)
+		frappe.db.delete("Workstation Cost", {"parent": workstation.name})
+		frappe.db.set_value(
+			"Company", COMPANY, "default_operating_cost_account", "Expenses Included In Valuation - _TC"
+		)
+		frappe.clear_cache()
 
 	def enable(self, *keys):
 		for feature in FEATURES:
@@ -359,7 +374,320 @@ class TestReturns(ManufacturingFlow):
 		)
 
 
+class TestReturnComponents(ManufacturingFlow):
+	"""Create > Return Components as the form calls it."""
+
+	def offer(self, card):
+		return components.make_stock_return_entry(card.name)
+
+	def send(self, card, *rows, fg_qty=0):
+		"""One transfer with a row per (item, batch, qty, job card row, original item)."""
+		entry = make_transfer(card.name)
+		template = entry.items[0].as_dict()
+		entry.set("items", [])
+		for item, batch, qty, job_card_item, original in rows:
+			entry.append(
+				"items",
+				{
+					**{f: template.get(f) for f in ("s_warehouse", "t_warehouse", "cost_center")},
+					"item_code": item,
+					"qty": qty,
+					"batch_no": batch,
+					"use_serial_batch_fields": 1 if batch else 0,
+					"job_card_item": job_card_item,
+					"original_item": original,
+				},
+			)
+		entry.fg_completed_qty = fg_qty
+		entry.insert()
+		entry.submit()
+		card.reload()
+		return entry
+
+	def second_batch(self, item=None, qty=20):
+		batch = frappe.get_doc(
+			{"doctype": "Batch", "item": item or self.rm, "batch_id": f"MFX-{frappe.generate_hash(length=8)}"}
+		).insert()
+		make_stock_entry(
+			item_code=item or self.rm,
+			target=STORES,
+			qty=qty,
+			basic_rate=100,
+			batch_no=batch.name,
+			use_serial_batch_fields=1,
+		)
+		return batch.name
+
+	def rows_of(self, entry):
+		return sorted((r.job_card_item, r.item_code, r.batch_no, r.qty, r.t_warehouse) for r in entry.items)
+
+	def test_batches_stay_apart_and_only_submitted_returns_count(self):
+		card, other = self.card(), self.second_batch()
+		row = card.items[0].name
+		self.send(card, (self.rm, self.batch, 7, row, None), (self.rm, other, 5, row, None), fg_qty=10)
+		self.send(card, (self.rm, other, 2, row, None))
+		offer = self.offer(card)
+		expected = sorted([(row, self.rm, self.batch, 7, STORES), (row, self.rm, other, 7, STORES)])
+		self.assertEqual(self.rows_of(offer), expected)
+
+		# a draft return does not lower what the next one offers
+		draft = self.offer(card)
+		draft.set("items", [r for r in draft.items if r.batch_no == other])
+		draft.items[0].qty = 3
+		draft.insert()
+		self.assertEqual(self.rows_of(self.offer(card)), expected)
+		draft.submit()
+		card.reload()
+		self.assertEqual({r.batch_no: r.qty for r in self.offer(card).items}, {self.batch: 7, other: 4})
+		draft.cancel()
+		self.assertEqual(self.rows_of(self.offer(card)), expected)
+
+	def test_no_batch_returns_more_than_its_own_balance(self):
+		card, other = self.card(), self.second_batch()
+		row = card.items[0].name
+		self.send(card, (self.rm, self.batch, 7, row, None), (self.rm, other, 5, row, None), fg_qty=10)
+		entry = self.offer(card)
+		# the total is still what the card has, which is all ERPNext looks at
+		for r in entry.items:
+			r.qty = 6
+		self.assertRaisesRegex(frappe.ValidationError, "5.0 left", entry.insert)
+
+	def test_the_same_return_cannot_be_submitted_twice(self):
+		card = self.card()
+		self.transfer(card, 12, fg_qty=10)
+		drafts = [self.offer(card).insert() for _ in range(2)]
+		drafts[0].submit()
+		self.assertRaisesRegex(frappe.ValidationError, "only 0.0|0.0 left", drafts[1].submit)
+
+	def test_substitute_goes_back_to_its_own_row(self):
+		substitute = make_item(f"{self.rm} ALT", dict(BATCHED)).name
+		batch = self.second_batch(substitute)
+		for name in (self.rm, substitute):
+			frappe.db.set_value("Item", name, "allow_alternative_item", 1)
+		frappe.db.set_value("Work Order", self.work_order.name, "allow_alternative_item", 1)
+		frappe.db.set_value("Work Order Item", {"parent": self.work_order.name}, "allow_alternative_item", 1)
+		frappe.get_doc(
+			{"doctype": "Item Alternative", "item_code": self.rm, "alternative_item_code": substitute}
+		).insert()
+		card = self.card()
+		card.save()
+		plan = card.items[0].name
+		self.send(
+			card, (self.rm, self.batch, 4, plan, None), (substitute, batch, 6, plan, self.rm), fg_qty=10
+		)
+		own = next(r.name for r in card.items if r.item_code == substitute)
+		self.assertNotEqual(own, plan)
+		offer = self.offer(card)
+		self.assertEqual(
+			self.rows_of(offer),
+			sorted([(plan, self.rm, self.batch, 4, STORES), (own, substitute, batch, 6, STORES)]),
+		)
+
+		# a return with ERPNext's own row reference is put right as well
+		entry = make_stock_return_entry(card.name)
+		wrong = next(r for r in entry.items if r.item_code == substitute)
+		self.assertEqual(wrong.job_card_item, plan)
+		entry.set("items", [wrong])
+		wrong.update(
+			{"qty": 1, "batch_no": batch, "use_serial_batch_fields": 1, "serial_and_batch_bundle": None}
+		)
+		entry.insert()
+		entry.submit()
+		card.reload()
+		self.assertEqual({r.item_code: r.transferred_qty for r in card.items}, {self.rm: 4, substitute: 5})
+
+	def test_department_comes_from_the_transfer(self):
+		if not frappe.get_meta("Stock Entry Detail").has_field("department"):
+			self.skipTest("no department on this site")
+		department = frappe.get_all("Department", filters={"is_group": 0, "company": COMPANY}, pluck="name")[
+			0
+		]
+		card = self.card()
+		entry = make_transfer(card.name)
+		self.set_batches(entry)
+		entry.items[0].department = department
+		entry.insert().submit()
+		self.assertEqual(self.offer(card).items[0].department, department)
+
+	def test_off_leaves_erpnexts_own_entry(self):
+		self.enable("job_card_flow")
+		card = self.card()
+		self.transfer(card, 12, fg_qty=10)
+		core, offer = make_stock_return_entry(card.name), self.offer(card)
+		self.assertEqual(
+			(offer.items[0].qty, offer.fg_completed_qty), (core.items[0].qty, core.fg_completed_qty)
+		)
+
+	def test_card_with_a_returned_unit_can_be_finished(self):
+		"""Plan 10, made 9, 1 healthy unit returned, transfer saved without a quantity."""
+		card = self.card()
+		row = card.items[0].name
+		transfer = self.send(card, (self.rm, self.batch, 10, row, None))
+		self.assertEqual((transfer.fg_completed_qty, card.transferred_qty), (10, 10))
+		card.append(
+			"time_logs",
+			{"from_time": "2024-01-01 08:00:00", "to_time": "2024-01-01 09:00:00", "completed_qty": 9},
+		)
+		card.save()
+		entry = self.offer(card)
+		entry.items[0].qty = 1
+		entry.insert().submit()
+		card.reload()
+		self.assertEqual((card.items[0].required_qty, card.items[0].transferred_qty), (10, 9))
+		self.assertEqual(card.transferred_qty, 9)
+		self.assertTrue(materials_fully_transferred(card))
+		card.submit()
+		card.reload()
+		self.manufacture(card)
+		self.assertEqual((card.manufactured_qty, card.items[0].consumed_qty), (9, 9))
+
+	def test_returning_what_the_made_units_need_is_still_short(self):
+		card = self.card()
+		self.transfer(card)
+		card.append(
+			"time_logs",
+			{"from_time": "2024-01-01 08:00:00", "to_time": "2024-01-01 09:00:00", "completed_qty": 9},
+		)
+		card.save()
+		entry = self.offer(card)
+		entry.items[0].qty = 2
+		entry.insert().submit()
+		self.assertFalse(materials_fully_transferred(card.reload()))
+
+	def test_return_before_any_work_still_needs_a_transfer(self):
+		card = self.card()
+		self.transfer(card)
+		entry = self.offer(card)
+		entry.items[0].qty = 1
+		entry.insert().submit()
+		self.assertFalse(materials_fully_transferred(card.reload()))
+
+	def test_earlier_transfer_without_a_quantity_is_counted(self):
+		card = self.card()
+		transfer = self.transfer(card)
+		frappe.db.set_value("Stock Entry", transfer.name, "fg_completed_qty", 0)
+		frappe.db.set_value("Job Card", card.name, "transferred_qty", 0)
+		card.reload()
+		self.complete(card, 10)
+		self.assertEqual((card.docstatus, card.transferred_qty), (1, 10))
+
+
+class TestOutputUnits(ManufacturingFlow):
+	def setUp(self):
+		super().setUp()
+		self.bulk = make_item(f"{self.rm} BULK", {"is_stock_item": 1, "stock_uom": "Litre"}).name
+		patcher = patch("erpnext_extensions.iran_accounting.rounding.is_irr_company", return_value=True)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def finish(self, factor=0):
+		card = self.card()
+		self.transfer(card)
+		card.append(
+			"secondary_items",
+			{
+				"item_code": self.bulk,
+				"secondary_item_type": "By-Product",
+				"stock_qty": 3,
+				"stock_uom": "Litre",
+				"custom_output_equivalent_factor": factor,
+			},
+		)
+		self.complete(card, 9)
+		return card
+
+	def test_refused_before_the_card_is_submitted(self):
+		self.assertRaisesRegex(frappe.ValidationError, "no conversion to", self.finish)
+
+	def test_a_factor_or_a_conversion_is_enough(self):
+		self.assertEqual(self.finish(factor=0.5).docstatus, 1)
+
+	def test_a_conversion_is_enough(self):
+		item = frappe.get_doc("Item", self.bulk)
+		unit = frappe.db.get_value("Item", self.sfg, "stock_uom")
+		item.append("uoms", {"uom": unit, "conversion_factor": 0.5})
+		item.save()
+		self.assertEqual(self.finish().docstatus, 1)
+
+
+class TestReferenceFactor(ManufacturingFlow):
+	def test_finished_good_is_the_unit_of_the_factors(self):
+		def rows(factor):
+			return [
+				frappe._dict(item_code="FG", is_finished_item=1),
+				frappe._dict(item_code="FG", secondary_item_type="Scrap"),
+				frappe._dict(item_code="BULK", custom_output_equivalent_factor=factor),
+			]
+
+		stage = rows(0.8333)
+		stage_costing.set_reference_factor(stage, {"FG"})
+		self.assertEqual([r.custom_output_equivalent_factor for r in stage], [1, 1, 0.8333])
+		stage = rows(0)
+		stage_costing.set_reference_factor(stage, {"FG"})
+		self.assertEqual([r.custom_output_equivalent_factor for r in stage], [None, None, 0])
+
+	def test_cost_is_shared_by_the_factor_alone(self):
+		"""90 units and 10 of a bulk output worth 1 unit each; nothing converts between them."""
+
+		class Row(frappe._dict):
+			def set(self, name, value):
+				self[name] = value
+
+		finished = Row(item_code=self.sfg, qty=90, transfer_qty=90, is_finished_item=1, t_warehouse=STORES)
+		bulk = Row(
+			item_code=self.rm,
+			stock_uom="Litre",
+			qty=10,
+			transfer_qty=10,
+			secondary_item_type="By-Product",
+			t_warehouse=STORES,
+			custom_output_equivalent_factor=1,
+		)
+		used = Row(item_code=self.fg, qty=1, transfer_qty=1, s_warehouse=WIP, basic_amount=1000)
+		doc = Row(
+			doctype="Stock Entry",
+			purpose="Manufacture",
+			company=COMPANY,
+			items=[used, finished, bulk],
+			total_additional_costs=500,
+		)
+		names = (
+			"MAIN_FG",
+			"MAIN_PRODUCT_REJECT",
+			"CO_PRODUCT",
+			"CO_PRODUCT_REJECT",
+			"COMPONENT_SCRAP",
+			"BULK_SCRAP",
+			"OTHER_OUTPUT",
+		)
+		classified = {**{name: [] for name in names}, "MAIN_FG": [finished], "CO_PRODUCT": [bulk]}
+		with patch.object(stage_costing, "snapshot_output_classification", return_value=classified):
+			self.assertTrue(stage_costing.allocate_stage_output_cost(doc))
+		self.assertEqual((finished.basic_rate, bulk.basic_rate), (10, 10))
+		self.assertEqual((finished.additional_cost, bulk.additional_cost), (450, 50))
+
+
 class TestCorrective(ManufacturingFlow):
+	def test_overhead_when_the_card_was_saved_without_a_rate(self):
+		self.set_hour_rate(600)
+		source, _entry = self.produce_first_operation()
+		card = self.make_corrective(source)
+		frappe.db.set_value("Job Card", card.name, "hour_rate", 0)
+		card.reload()
+		self.transfer(card)
+		self.assertEqual(card.reload().hour_rate, 0)
+		self.complete(card, 4, day=2)
+		self.assertEqual(card.hour_rate, 600)
+		name = corrective.make_manufacture_entry(card.name, submit=1)["name"]
+		entry = frappe.get_doc("Stock Entry", name)
+		self.assertEqual((entry.total_additional_costs, flt(entry.value_difference, 2)), (600, 600))
+
+	def test_correction_as_a_normal_card_is_refused(self):
+		source, _entry = self.produce_first_operation()
+		card = frappe.copy_doc(source)
+		card.update({"operation": self.rework, "operation_id": None, "operation_row_id": 0, "time_logs": []})
+		self.assertRaisesRegex(frappe.ValidationError, "سربار", card.insert)
+
 	def make_corrective(self, source, qty=4):
 		name = corrective.create_corrective_card(source.name, self.rework, qty)["job_card"]
 		return frappe.get_doc("Job Card", name)
@@ -520,6 +848,7 @@ class TestDisassembly(ManufacturingFlow):
 		card = frappe.get_doc(disassembly.create_card(source.name, self.rework))
 		card.update({"finished_good": self.sfg, "for_quantity": 2, "target_warehouse": STORES})
 		card.workstation = "_Test Workstation A"
+		self.set_hour_rate(600)
 		card.append("items", {"item_code": self.fg, "required_qty": 2, "source_warehouse": STORES})
 		card.insert()
 		self.assertEqual([(row.item_code, row.required_qty) for row in card.items], [(self.fg, 2)])
@@ -531,7 +860,9 @@ class TestDisassembly(ManufacturingFlow):
 		entry.submit()
 		card.reload()
 		self.assertEqual((card.manufactured_qty, card.items[0].consumed_qty), (2, 2))
-		self.assertEqual(flt(entry.value_difference, 2), 0)
+		# one hour of the workstation, and only the value of the input besides
+		self.assertEqual((entry.total_additional_costs, flt(entry.value_difference, 2)), (600, 600))
+		self.assertTrue(all(row.has_corrective_cost for row in entry.additional_costs))
 		self.assertEqual(self.work_order.reload().produced_qty, 10)
 		self.assertRaises(frappe.ValidationError, source.reload().cancel)
 

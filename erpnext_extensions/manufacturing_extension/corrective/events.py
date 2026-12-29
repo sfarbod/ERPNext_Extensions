@@ -21,7 +21,10 @@ from erpnext_extensions.manufacturing_extension.corrective.cards import (
 	main_input,
 	validate_card,
 )
-from erpnext_extensions.manufacturing_extension.corrective.costs import limit_to_unbooked_cost
+from erpnext_extensions.manufacturing_extension.corrective.costs import (
+	limit_to_unbooked_cost,
+	set_missing_hour_rate,
+)
 from erpnext_extensions.manufacturing_extension.corrective.entries import set_header_qty, validate_entry
 from erpnext_extensions.manufacturing_extension.corrective.movements import material_balance
 from erpnext_extensions.manufacturing_extension.corrective.required_items import apply_patch
@@ -38,6 +41,8 @@ def job_card_before_validate(doc) -> None:
 		return
 	# workers that skipped the request and job hooks must not run core's unpatched methods
 	apply_patch()
+	_refuse_unmarked_correction(doc)
+	set_missing_hour_rate(doc)
 	if cint(doc.is_corrective_job_card) and doc.finished_good:
 		lock_card(doc)
 		validate_card(doc)
@@ -45,6 +50,22 @@ def job_card_before_validate(doc) -> None:
 	elif doc.track_semi_finished_goods and doc.sequence_id and not doc.is_new():
 		# the sequence check in validate reads what rework added; hold it still until the save is done
 		lock_card(doc)
+
+
+def _refuse_unmarked_correction(doc) -> None:
+	"""A correction made as a normal card has no planned operation, so ERPNext gives it no overhead."""
+	if not doc.is_new() or cint(doc.is_corrective_job_card) or doc.operation_id or not doc.work_order:
+		return
+	if not doc.track_semi_finished_goods or not frappe.get_cached_value(
+		"Operation", doc.operation, "is_corrective_operation"
+	):
+		return
+	if frappe.db.exists("Work Order Operation", {"parent": doc.work_order, "operation": doc.operation}):
+		return
+	frappe.throw(
+		f"عملیات {doc.operation} اصلاحی است و در برنامهٔ این ورک‌اردر نیست؛ کارت عادی برای آن سربار نمی‌گیرد. "
+		"کارت را از دکمهٔ «دیس‌اسمبل» یا «عملیات اصلاحی» در کارت مبدأ بسازید."
+	)
 
 
 def job_card_validate(doc) -> None:
