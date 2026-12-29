@@ -16,8 +16,8 @@ Aggregation rule (stock UOM via ``transfer_qty``)::
 - Attribution uses Stock Entry ``original_item``, not a global Item Alternative
   graph lookup — so unrelated Job Cards and unlinked substitutes never mix.
 - Each Stock Entry Detail line is counted once (no double-count via JC rows).
-- Once work is reported, material that was moved in full and went back healthy is no longer missing: the
-  completed units are what the rest must cover (see :func:`settle_returned_material`).
+- Material that was moved in full and partly went back healthy is not missing, whether the return comes before
+  or after the time logs: what stayed must cover the completed units (see :func:`settle_returned_material`).
 """
 
 from __future__ import annotations
@@ -145,13 +145,14 @@ def settle_returned_material(
 	completed_qty: float,
 	for_quantity: float,
 ) -> list[frappe._dict]:
-	"""Clear the shortfall that a healthy return left behind on a card whose work is reported.
+	"""Clear the shortfall that a healthy return left behind.
 
-	A plan of 10 with 9 made and 1 returned needs no further transfer. Both must hold for the item:
-	everything required was moved at some time, and what stayed covers the completed units.
+	A plan of 10 with 1 returned and 9 made needs no further transfer, in whichever order the return and
+	the time log were entered. All must hold for the item: everything required was moved at some time,
+	something of it is still there, and that covers the units completed so far (none before the first log).
 	"""
-	completed, planned = flt(completed_qty), flt(for_quantity)
-	if completed <= 0 or planned <= 0 or not returned:
+	completed, planned = max(flt(completed_qty), 0.0), flt(for_quantity)
+	if planned <= 0 or not returned:
 		return fulfillment
 	share = min(completed / planned, 1.0)
 	by_item: dict[str, list] = {}
@@ -163,7 +164,8 @@ def settle_returned_material(
 		required = sum(flt(row.required_qty) for row in rows)
 		# the first row sees the item's whole pool
 		net = flt(rows[0].effective_transferred_qty)
-		if flt(net + flt(returned[item_code]) - required, 6) >= 0 and flt(net - required * share, 6) >= 0:
+		was_moved = flt(net + flt(returned[item_code]) - required, 6) >= 0
+		if was_moved and flt(net, 6) > 0 and flt(net - required * share, 6) >= 0:
 			for row in rows:
 				row.shortfall_qty = 0.0
 	return fulfillment
@@ -173,13 +175,12 @@ def get_demand_fulfillment(job_card_doc) -> list[frappe._dict]:
 	"""Fulfillment rows for every Job Card Item with required_qty > 0."""
 	attributed = get_attributed_transferred_qty_by_item(job_card_doc.name)
 	fulfillment = allocate_effective_qty_to_demand_rows(job_card_doc.get("items") or [], attributed)
-	completed = flt(job_card_doc.get("total_completed_qty"))
-	if completed <= 0 or not any(flt(row.shortfall_qty) > 0 for row in fulfillment):
+	if not any(flt(row.shortfall_qty) > 0 for row in fulfillment):
 		return fulfillment
 	return settle_returned_material(
 		fulfillment,
 		get_returned_qty_by_item(job_card_doc.name),
-		completed,
+		job_card_doc.get("total_completed_qty"),
 		job_card_doc.get("for_quantity"),
 	)
 

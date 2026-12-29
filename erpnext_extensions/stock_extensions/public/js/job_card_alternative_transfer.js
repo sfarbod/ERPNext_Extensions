@@ -10,16 +10,19 @@
 //
 // Server onload exposes ee_materials_fully_transferred from the same
 // attribution used by JobCard.get_rows_to_move / has_short_transferred_material.
-// This script wraps get_job_steps so Move Materials "done" uses that flag.
+// This script wraps get_job_steps so Move Materials "done" uses that flag, and make_dashboard so the
+// Start / Pause / Complete buttons do too: Core reads the rows there again.
 
 frappe.ui.form.on("Job Card", {
 	setup(frm) {
 		frm.events._ee_wrap_job_steps_for_alt_transfer(frm);
+		frm.events._ee_wrap_dashboard_for_alt_transfer(frm);
 		frm.events._ee_wrap_move_materials_for_alt_transfer(frm);
 	},
 
 	refresh(frm) {
 		frm.events._ee_wrap_job_steps_for_alt_transfer(frm);
+		frm.events._ee_wrap_dashboard_for_alt_transfer(frm);
 		frm.events._ee_wrap_move_materials_for_alt_transfer(frm);
 		frm.events._ee_refresh_alt_transfer_status(frm);
 	},
@@ -43,6 +46,31 @@ frappe.ui.form.on("Job Card", {
 		};
 
 		frm.events._ee_alt_transfer_steps_wrapped = true;
+	},
+
+	_ee_wrap_dashboard_for_alt_transfer(frm) {
+		if (frm.events._ee_alt_transfer_dashboard_wrapped) return;
+
+		const original = frm.events.make_dashboard;
+		if (typeof original !== "function") return;
+
+		frm.events.make_dashboard = function (frm, ...args) {
+			if (frm.doc.__onload?.ee_materials_fully_transferred !== true) {
+				return original.call(frm.events, frm, ...args);
+			}
+			// Core offers Move Materials instead of the job buttons while a row is below its required
+			// qty. It draws synchronously, so the rows show the real quantities again right after.
+			const rows = (frm.doc.items || []).filter((row) => flt(row.transferred_qty) < flt(row.required_qty));
+			const transferred = rows.map((row) => row.transferred_qty);
+			rows.forEach((row) => (row.transferred_qty = row.required_qty));
+			try {
+				return original.call(frm.events, frm, ...args);
+			} finally {
+				rows.forEach((row, i) => (row.transferred_qty = transferred[i]));
+			}
+		};
+
+		frm.events._ee_alt_transfer_dashboard_wrapped = true;
 	},
 
 	// Route Move Materials through the module whitelist API (permission-checked,

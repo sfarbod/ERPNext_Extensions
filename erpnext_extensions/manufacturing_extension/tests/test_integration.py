@@ -554,13 +554,108 @@ class TestReturnComponents(ManufacturingFlow):
 		entry.insert().submit()
 		self.assertFalse(materials_fully_transferred(card.reload()))
 
-	def test_return_before_any_work_still_needs_a_transfer(self):
+	def give_back(self, card, qty):
+		entry = self.offer(card)
+		entry.items[0].qty = qty
+		entry.insert().submit()
+		card.reload()
+
+	def work(self, card, qty):
+		"""Start Job and Complete Job as the form's buttons do; the rest of the plan is loss."""
+		day = len(card.time_logs) + 1
+		card.start_timer(start_time=f"2024-01-0{day} 08:00:00", employees=[])
+		card.reload()
+		card.complete_job_card(
+			qty=qty,
+			for_quantity=card.for_quantity,
+			process_loss_qty=card.for_quantity - qty,
+			end_time=f"2024-01-0{day} 09:00:00",
+		)
+		card.reload()
+
+	def log(self, card, qty):
+		"""The same typed into the Time Logs table."""
+		day = len(card.time_logs) + 1
+		card.append(
+			"time_logs",
+			{
+				"from_time": f"2024-01-0{day} 08:00:00",
+				"to_time": f"2024-01-0{day} 09:00:00",
+				"completed_qty": qty,
+			},
+		)
+		card.save()
+		card.reload()
+
+	def test_return_and_time_log_in_any_order(self):
+		"""Plan 10, 9 made, 1 healthy unit returned: the same card whichever comes first."""
+		orders = {
+			"return, buttons": (("give_back", 1), ("work", 9)),
+			"buttons, return": (("work", 9), ("give_back", 1)),
+			"return, table": (("give_back", 1), ("log", 9)),
+			"table, return": (("log", 9), ("give_back", 1)),
+			"part, return, part": (("log", 4), ("give_back", 1), ("log", 5)),
+		}
+		results = {}
+		for name, steps in orders.items():
+			with self.subTest(name):
+				frappe.db.savepoint("entry_order")
+				card = self.card()
+				self.transfer(card)
+				for step, qty in steps:
+					getattr(self, step)(card, qty)
+					self.assertTrue(materials_fully_transferred(card), f"{step} {qty}")
+				card.submit()
+				card.reload()
+				self.manufacture(card)
+				row = card.items[0]
+				results[name] = (
+					card.transferred_qty,
+					card.total_completed_qty,
+					card.process_loss_qty,
+					card.manufactured_qty,
+					row.transferred_qty,
+					row.consumed_qty,
+					card.status,
+				)
+				frappe.db.rollback(save_point="entry_order")
+		self.assertEqual(set(results.values()), {(9, 9, 1, 9, 9, 9, "Completed")}, results)
+
+	def test_returns_in_parts_around_the_time_log(self):
+		"""Plan 10, 8 made, 2 returned one at a time."""
 		card = self.card()
 		self.transfer(card)
-		entry = self.offer(card)
-		entry.items[0].qty = 1
-		entry.insert().submit()
-		self.assertFalse(materials_fully_transferred(card.reload()))
+		for step, qty in (("give_back", 1), ("log", 8), ("give_back", 1)):
+			getattr(self, step)(card, qty)
+			self.assertTrue(materials_fully_transferred(card), f"{step} {qty}")
+		card.submit()
+		card.reload()
+		self.manufacture(card)
+		self.assertEqual(
+			(card.manufactured_qty, card.items[0].consumed_qty, card.status), (8, 8, "Completed")
+		)
+
+	def test_what_is_left_must_cover_the_made_units_in_any_order(self):
+		for steps in ((("give_back", 2), ("log", 9)), (("log", 9), ("give_back", 2))):
+			frappe.db.savepoint("entry_order")
+			card = self.card()
+			self.transfer(card)
+			for step, qty in steps:
+				getattr(self, step)(card, qty)
+			self.assertFalse(materials_fully_transferred(card))
+			frappe.db.rollback(save_point="entry_order")
+
+	def test_job_cannot_start_when_everything_went_back(self):
+		card = self.card()
+		self.transfer(card)
+		self.give_back(card, 10)
+		self.assertFalse(materials_fully_transferred(card))
+
+	def test_job_cannot_start_on_a_part_transfer(self):
+		card = self.card()
+		self.transfer(card, 6, fg_qty=6)
+		self.give_back(card, 1)
+		self.assertFalse(materials_fully_transferred(card))
 
 	def test_earlier_transfer_without_a_quantity_is_counted(self):
 		card = self.card()
