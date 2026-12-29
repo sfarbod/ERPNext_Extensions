@@ -12,6 +12,10 @@ import frappe
 from frappe.utils import cint, flt
 
 from erpnext_extensions.manufacturing_extension.common import TRANSFER, job_card_header, lock, same_qty
+from erpnext_extensions.manufacturing_extension.corrective.costs import (
+	limit_to_unbooked_cost,
+	set_missing_hour_rate,
+)
 from erpnext_extensions.manufacturing_extension.disassembly import core, costing
 from erpnext_extensions.manufacturing_extension.disassembly.core import FLAG, MANUFACTURE
 from erpnext_extensions.manufacturing_extension.rules.job_card_flow import write_material_balance
@@ -26,6 +30,7 @@ def job_card_before_validate(doc) -> None:
 		if old and old.get(FLAG):
 			frappe.throw("علامت دیس‌اسمبل کارت قابل حذف نیست.")
 		return
+	set_missing_hour_rate(doc)
 	if core.is_submitting(doc):
 		return
 	_lock_job_card(doc)
@@ -116,6 +121,7 @@ def stock_entry_before_validate(doc) -> None:
 		)
 		costing.check_secondary_rows(card, require_factors=True)
 		costing.copy_factors(doc, card)
+		limit_to_unbooked_cost(doc)
 
 
 def stock_entry_validate(doc) -> None:

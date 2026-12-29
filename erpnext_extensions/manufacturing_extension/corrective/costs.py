@@ -9,6 +9,18 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt
 
 
+def set_missing_hour_rate(card) -> None:
+	"""ERPNext takes the workstation's rate only when the workstation changes.
+
+	A card made for the source card's own workstation, other than with the button, kept a rate of 0 and
+	its Manufacture got no overhead. A rate that was entered stays.
+	"""
+	if card.docstatus == 2 or not cint(card.is_corrective_job_card) or flt(card.hour_rate):
+		return
+	if card.workstation:
+		card.hour_rate = flt(frappe.get_cached_value("Workstation", card.workstation, "hour_rate"))
+
+
 def add_card_cost(entry, card) -> None:
 	"""Same amount ERPNext adds to the Work Order's corrective cost, split by the workstation's components."""
 	amount = flt(card.total_time_in_mins) / 60 * flt(card.hour_rate)

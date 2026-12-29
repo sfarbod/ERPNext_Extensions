@@ -566,6 +566,20 @@ def _snapshotted_physical(row) -> float | None:
 	return value if value > 0 else None
 
 
+def set_reference_factor(stage_rows, reference_items) -> None:
+	"""Without a common UOM the finished good is the unit the other factors are stated in, so it is 1.
+
+	Only when every other output has its own factor: one that has none is still refused.
+	"""
+	reference = [row for row in stage_rows if row.get("item_code") in reference_items]
+	others = [row for row in stage_rows if row.get("item_code") not in reference_items]
+	if not reference or not others or any(_explicit_factor(row) is None for row in others):
+		return
+	for row in reference:
+		if _explicit_factor(row) is None:
+			_set_field(row, EQUIV_FACTOR_FIELD, 1.0)
+
+
 def _has_complete_equivalence_snapshot(stage_rows) -> bool:
 	return all(_snapshotted_physical(row) is not None and _explicit_factor(row) is not None for row in stage_rows)
 
@@ -764,6 +778,7 @@ def allocate_stage_output_cost(doc) -> bool:
 		common_uom = resolve_common_uom(stage)
 		require_physical = bool(common_uom)
 	if not common_uom and not _has_complete_equivalence_snapshot(stage):
+		set_reference_factor(stage, {row.get("item_code") for row in main_fg or main_product_reject})
 		missing_factor = [row for row in stage if _explicit_factor(row) is None]
 		if missing_factor:
 			frappe.throw(
