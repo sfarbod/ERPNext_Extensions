@@ -393,7 +393,16 @@ class TestGLClasses(unittest.TestCase):
 		]
 		fake_frappe = mock.Mock()
 		fake_frappe.db.get_value.return_value = se
-		fake_frappe.db.sql.return_value = gl
+
+		def _sql(query, *args, **kwargs):
+			if "stock_value_difference" in str(query):
+				return ((100,),)
+			return gl
+
+		fake_frappe.db.sql.side_effect = _sql
+		fake_frappe.get_doc.return_value = se
+		se.get_inventory_account_map = mock.Mock(return_value={})
+		se.get_gl_entries = mock.Mock(return_value=gl)
 		with mock.patch(
 			"erpnext_extensions.iran_accounting.historical_stock.gl_integrity.frappe",
 			fake_frappe,
@@ -420,7 +429,21 @@ class TestGLClasses(unittest.TestCase):
 		]
 		fake_frappe = mock.Mock()
 		fake_frappe.db.get_value.return_value = se
-		fake_frappe.db.sql.return_value = gl
+
+		def _sql(query, *args, **kwargs):
+			if "stock_value_difference" in str(query):
+				return ((45589065,),)
+			return gl
+
+		fake_frappe.db.sql.side_effect = _sql
+		fake_frappe.get_doc.return_value = se
+		se.get_inventory_account_map = mock.Mock(return_value={})
+		se.get_gl_entries = mock.Mock(
+			return_value=[
+				mock.Mock(account="A", debit=45589065, credit=0),
+				mock.Mock(account="B", debit=0, credit=45589065),
+			]
+		)
 		with mock.patch(
 			"erpnext_extensions.iran_accounting.historical_stock.gl_integrity.frappe",
 			fake_frappe,

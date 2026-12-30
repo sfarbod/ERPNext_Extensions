@@ -28,7 +28,17 @@ class TestGLClassifier(unittest.TestCase):
 	@patch("erpnext_extensions.iran_accounting.historical_stock.gl_integrity.frappe")
 	def test_g2_missing(self, frappe, _p):
 		frappe.db.get_value.return_value = self._se()
-		frappe.db.sql.side_effect = [[], ((0,),)]
+		frappe.db.exists.return_value = False
+
+		def _sql(query, *args, **kwargs):
+			text = str(query)
+			if "tabGL Entry" in text:
+				return []
+			if "stock_value_difference" in text:
+				return ((100,),)
+			return []
+
+		frappe.db.sql.side_effect = _sql
 		row = classify_stock_entry_gl("STE-1")
 		self.assertEqual(row["gl_class"], G2_MISSING)
 		self.assertEqual(row["gl_role"], GL_ROOT)

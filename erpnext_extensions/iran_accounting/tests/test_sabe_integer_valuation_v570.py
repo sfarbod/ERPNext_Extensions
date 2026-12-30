@@ -191,6 +191,9 @@ class TestRefreshSleAuthoritativeSed(unittest.TestCase):
 			"erpnext_extensions.iran_accounting.domain.currency.is_irr_company",
 			return_value=True,
 		), patch(
+			"erpnext_extensions.iran_accounting.domain.stock_entry_sync.is_irr_company",
+			return_value=True,
+		), patch(
 			"erpnext_extensions.iran_accounting.domain.stock_entry_sync.get_company_currency",
 			return_value="IRR",
 		), patch(
@@ -199,6 +202,9 @@ class TestRefreshSleAuthoritativeSed(unittest.TestCase):
 		), patch(
 			"erpnext_extensions.iran_accounting.domain.stock_entry_sync.round_monetary_rate",
 			side_effect=lambda v, c: round(float(v)),
+		), patch(
+			"erpnext_extensions.iran_accounting.domain.stock_entry_sync.reconcile_manufacture_pool_after_absorb_remirror",
+			return_value=0,
 		), patch.object(
 			frappe.db,
 			"get_value",

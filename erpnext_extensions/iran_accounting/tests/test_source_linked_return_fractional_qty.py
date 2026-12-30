@@ -532,16 +532,15 @@ class TestZeroResidualNoStockAdjustment(unittest.TestCase):
 		)
 
 		def _fake_throw(msg, exc=Exception, title=None, **kwargs):
+			if isinstance(exc, BaseException):
+				raise exc
 			raise (exc or Exception)(str(msg))
 
 		with mock.patch(f"{PREV}.frappe.throw", side_effect=_fake_throw), mock.patch(
 			f"{PREV}.is_irr_company", return_value=True
-		), mock.patch(f"{PREV}.frappe.db.exists", return_value=True), mock.patch(
-			f"{PREV}.frappe.get_doc", return_value=source
-		), mock.patch(
-			"erpnext_extensions.iran_accounting.domain.currency.get_company_currency",
-			return_value="IRR",
-		):
+		), mock.patch(f"{PREV}.get_company_currency", return_value="IRR"), mock.patch(
+			f"{PREV}.frappe.db.exists", return_value=True
+		), mock.patch(f"{PREV}.frappe.get_doc", return_value=source):
 			with self.assertRaises(Exception) as ctx:
 				assert_source_linked_return_valuation(doc)
 		self.assertIn("no matching outgoing row", str(ctx.exception))

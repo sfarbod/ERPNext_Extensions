@@ -178,12 +178,20 @@ class TestV533SyntheticIntegrity(unittest.TestCase):
 	def test_historical_unstamped_not_silently_recosted(self):
 		doc = _stage_doc()
 		doc.docstatus = 1
+		# Unstamped historical repair prices illegal zero COMPONENT_SCRAP.
+		# Keep scrap on the issued rate so this case stays a healthy historical
+		# document: the co-product zero must not trigger a silent recost.
+		doc.items[3].basic_rate = 1000
+		doc.items[3].basic_amount = 1000
+		doc.items[3].amount = 1000
+		doc.items[3].valuation_rate = 1000
 		doc.items[2].basic_rate = 0
 		doc.items[2].basic_amount = 0
 		doc.items[2].amount = 0
 		with _irr():
 			self.assertFalse(apply_iran_manufacture_output_contract(doc))
 		self.assertEqual(flt(doc.items[2].basic_rate), 0)
+		self.assertEqual(flt(doc.items[3].basic_rate), 1000)
 		self.assertFalse(doc.get(CONTRACT_VERSION_FIELD))
 
 	def test_no_negative_finished_good(self):
