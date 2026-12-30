@@ -274,6 +274,10 @@ def apply_production_posting_order(doc, method=None) -> dict | None:
 		return None
 	if cint(doc.docstatus) == 2:
 		return None
+	# End-of-transit receipts are validated by Core against the outgoing
+	# in-transit Stock Entry. Do not rewrite a user-set earlier posting time.
+	if doc.get("outgoing_stock_entry"):
+		return None
 	if doc.purpose not in DEPENDENT_PURPOSES:
 		return None
 	has_against = any((row.get("against_stock_entry") or "") for row in doc.get("items") or [])

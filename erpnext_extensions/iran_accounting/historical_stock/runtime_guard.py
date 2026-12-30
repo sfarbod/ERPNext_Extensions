@@ -27,6 +27,7 @@ from erpnext_extensions.iran_accounting.historical_stock import (
 )
 from erpnext_extensions.iran_accounting.historical_stock.zero_provenance import provenance_as_of
 from erpnext_extensions.iran_accounting.historical_stock.zero_rate import _batch_inward_rate, _previous_healthy_sle_rate
+from erpnext_extensions.iran_accounting.rounding import is_irr_company
 
 
 def assert_outgoing_rates_not_silently_zeroed(doc) -> None:
@@ -35,6 +36,10 @@ def assert_outgoing_rates_not_silently_zeroed(doc) -> None:
 	if frappe.flags.get("through_repost_item_valuation"):
 		return
 	if getattr(doc, "doctype", None) != "Stock Entry":
+		return
+	# Iran historical-stock integrity only. ERPNext 16.64.1 Core permits a
+	# remaining zero-valued outgoing after a legitimate zero-rate inbound.
+	if not is_irr_company(getattr(doc, "company", None)):
 		return
 	# Draft save is not blocked; submit path sets docstatus 1 or flags.in_submit.
 	submitting = cint(getattr(doc, "docstatus", 0) or 0) == 1 or bool(
