@@ -437,15 +437,21 @@ def _patch_repost_compatibility():
 		ral_mod._iran_ral_hook_unavailable_logged = True
 
 
-def _preview_gl_columns(get_columns, columns, fields, filters):
-	"""Build GL preview columns for ERPNext 16.29–16.37.
+def _preview_gl_columns(get_columns, columns, fields, filters, masked_fields=None):
+	"""Build GL preview columns across ERPNext 16.29–16.64 signatures.
 
-	16.35 made ``currency`` required on ``get_columns``; older minors still
-	accept ``(raw_columns, fields)`` only. Inspect the live signature so the
-	allow-list does not break 16.34.x while 16.35.x gets company currency.
+	16.35 made ``currency`` required on ``get_columns``. Current 16.60 / 16.64
+	``stock_controller.get_columns`` also requires ``masked_fields``. Inspect
+	the live signature so older minors keep working.
 	"""
-	if len(inspect.signature(get_columns).parameters) >= 3:
-		return get_columns(columns, fields, erpnext.get_company_currency(filters.company))
+	params = inspect.signature(get_columns).parameters
+	currency = erpnext.get_company_currency(filters.company)
+	if "masked_fields" in params:
+		if masked_fields is None:
+			masked_fields = frappe.get_meta("GL Entry").get_masked_fields()
+		return get_columns(columns, fields, currency, masked_fields)
+	if len(params) >= 3:
+		return get_columns(columns, fields, currency)
 	return get_columns(columns, fields)
 
 
@@ -666,41 +672,12 @@ def _patch_stock_controller():
 		sc._iran_original_get_accounting_ledger_preview = sc.get_accounting_ledger_preview
 
 	def get_accounting_ledger_preview(doc, filters):
-		from erpnext.accounts.report.general_ledger.general_ledger import get_columns as get_gl_columns
-		from erpnext.controllers.stock_controller import get_columns, get_data, get_gl_entries_for_preview
+		# Delegate to the installed ERPNext preview so serial/batch bundles,
+		# GL masking, and get_columns(..., masked_fields) stay aligned with Core.
+		# make_gl_entries remains the Iran-patched StockController path.
+		return sc._iran_original_get_accounting_ledger_preview(doc, filters)
 
-		gl_columns, gl_data = [], []
-		fields = [
-			"posting_date",
-			"account",
-			"debit",
-			"credit",
-			"against",
-			"party_type",
-			"party",
-			"cost_center",
-			"against_voucher_type",
-			"against_voucher",
-		]
-
-		doc.docstatus = 1
-
-		if doc.doctype == "Stock Entry":
-			doc.make_bundle_using_old_serial_batch_fields()
-			doc.update_stock_ledger()
-		elif doc.get("update_stock") or doc.doctype in ("Purchase Receipt", "Delivery Note"):
-			doc.update_stock_ledger()
-
-		doc.make_gl_entries()
-		columns = get_gl_columns(filters)
-		gl_entries = get_gl_entries_for_preview(doc.doctype, doc.name, fields)
-
-		# ERPNext 16.35+ requires currency; 16.29–16.34 still use two args.
-		gl_columns = _preview_gl_columns(get_columns, columns, fields, filters)
-		gl_data = get_data(fields, gl_entries)
-
-		return gl_columns, gl_data
-
+	get_accounting_ledger_preview._iran_gl_preview_delegate = True
 	sc.get_accounting_ledger_preview = get_accounting_ledger_preview
 
 
@@ -1850,6 +1827,7 @@ def _patch_stock_ledger_engine():
 			_orig_recalculate
 		)
 		sl._iran_patched_recalculate_amounts = True
+
 
 
 def _patch_get_batches_from_bundle():

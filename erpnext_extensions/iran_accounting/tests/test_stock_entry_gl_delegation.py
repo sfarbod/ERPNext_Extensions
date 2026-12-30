@@ -160,6 +160,10 @@ class TestStockEntryGLDelegation(unittest.TestCase):
 			calls.append(("three", raw_columns, fields, currency))
 			return ["ok3"]
 
+		def four_arg(raw_columns, fields, currency, masked_fields):
+			calls.append(("four", raw_columns, fields, currency, masked_fields))
+			return ["ok4"]
+
 		filters = type("F", (), {"company": "ESPAD"})()
 		self.assertEqual(
 			monkey_patches._preview_gl_columns(two_arg, ["c"], ["f"], filters),
@@ -172,8 +176,65 @@ class TestStockEntryGLDelegation(unittest.TestCase):
 				monkey_patches._preview_gl_columns(three_arg, ["c"], ["f"], filters),
 				["ok3"],
 			)
+			self.assertEqual(
+				monkey_patches._preview_gl_columns(
+					four_arg, ["c"], ["f"], filters, masked_fields=["party"]
+				),
+				["ok4"],
+			)
 		self.assertEqual(calls[0][0], "two")
 		self.assertEqual(calls[1], ("three", ["c"], ["f"], "IRR"))
+		self.assertEqual(calls[2], ("four", ["c"], ["f"], "IRR", ["party"]))
+
+	def test_preview_uses_selected_serial_valuation(self):
+		"""Core preview must value the DN row's serial, not FIFO warehouse cost."""
+		import inspect
+
+		import frappe
+		from erpnext.controllers.stock_controller import get_accounting_ledger_preview, get_columns
+		from erpnext.stock.doctype.delivery_note.test_delivery_note import create_delivery_note
+		from erpnext.stock.doctype.item.test_item import make_item
+		from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
+
+		monkey_patches.apply_monkey_patches()
+		# ERPNext 16.64+ ships a 4-arg get_columns() and builds preview bundles in Core.
+		# The Iran patch leaves that preview unwrapped. Older minors delegate to Core.
+		if len(inspect.signature(get_columns).parameters) >= 4:
+			self.assertEqual(
+				get_accounting_ledger_preview.__module__,
+				"erpnext.controllers.stock_controller",
+			)
+		else:
+			self.assertTrue(getattr(get_accounting_ledger_preview, "_iran_gl_preview_delegate", False))
+
+		company = "_Test Company with perpetual inventory"
+		warehouse = "Stores - TCP1"
+		item = make_item(
+			properties={
+				"is_stock_item": 1,
+				"has_serial_no": 1,
+				"serial_no_series": "EE5829-GLPV-.#####",
+			}
+		).name
+		make_stock_entry(item_code=item, company=company, target=warehouse, qty=3, basic_rate=100)
+		make_stock_entry(item_code=item, company=company, target=warehouse, qty=2, basic_rate=500)
+		costlier_serial_no = frappe.get_all(
+			"Serial No", {"item_code": item}, pluck="serial_no", order_by="serial_no"
+		)[3]
+		dn = create_delivery_note(
+			item_code=item,
+			company=company,
+			warehouse=warehouse,
+			cost_center="Main - TCP1",
+			expense_account="Cost of Goods Sold - TCP1",
+			qty=1,
+			serial_no=costlier_serial_no,
+			use_serial_batch_fields=1,
+			do_not_submit=True,
+		)
+		_columns, data = get_accounting_ledger_preview(dn, frappe._dict(company=company))
+		debit_by_account = {row[1]: row[2] for row in data}
+		self.assertEqual(debit_by_account["Cost of Goods Sold - TCP1"], 500)
 
 	def test_patch_installation_idempotent(self):
 		from erpnext.stock.doctype.stock_entry.stock_entry import StockEntry
