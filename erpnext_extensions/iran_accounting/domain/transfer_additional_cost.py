@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 import frappe
+from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
 from frappe.utils import flt
 
 from erpnext_extensions.iran_accounting.domain.currency import (
@@ -84,16 +85,38 @@ def split_additional_cost_in_whole_rials(doc, split: list[tuple]) -> list[tuple]
 	}
 	# A foreign-currency expense account keeps Core's split of its own-currency amount.
 	return [
-		(row, account, shares[id(row), account] if amount == base_amount else amount, shares[id(row), account])
+		(
+			row,
+			account,
+			shares[id(row), account] if amount == base_amount else amount,
+			shares[id(row), account],
+		)
 		for row, account, amount, base_amount in split
 	]
 
 
-def collect_transfer_additional_cost_failures(doc, gl_rows: list[dict] | None) -> list[str]:
+def collect_transfer_gl_failures(doc) -> list[str]:
+	"""Exact GL debit and credit for a submitted transfer, with or without Additional Cost.
+
+	Built from the active stock ledger, so a same-account transfer expects no
+	stock posting and a different-account transfer expects each leg on its own
+	account. Additional Cost credits are included only when the document has them.
+	"""
+	label = f"{doc.doctype} {doc.name}"
+	sles = frappe.get_all(
+		"Stock Ledger Entry",
+		filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
+		fields=["name", "voucher_detail_no", "actual_qty", "stock_value_difference", "project"],
+	)
+	costs = additional_cost_by_account(doc) if transfer_has_additional_cost(doc) else {}
+	return _collect_gl_failures(doc, label, sles, costs)
+
+
+def collect_transfer_additional_cost_failures(doc, check_gl: bool = True) -> list[str]:
 	"""Exact document -> SLE -> GL relationship for a transfer with Additional Cost.
 
 	The per-leg SLE amounts are checked by ``assert_stock_entry_row_sle_mirror``.
-	Pass ``gl_rows=None`` to skip the GL checks (voucher not submitted).
+	Pass ``check_gl=False`` for a voucher that is not submitted.
 	"""
 	label = f"{doc.doctype} {doc.name}"
 	failures = []
@@ -121,7 +144,7 @@ def collect_transfer_additional_cost_failures(doc, gl_rows: list[dict] | None) -
 	sles = frappe.get_all(
 		"Stock Ledger Entry",
 		filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
-		fields=["name", "voucher_detail_no", "actual_qty", "stock_value_difference"],
+		fields=["name", "voucher_detail_no", "actual_qty", "stock_value_difference", "project"],
 	)
 	sle_sum = sum(flt(sle.stock_value_difference) for sle in sles)
 	incoming = sum(flt(sle.stock_value_difference) for sle in sles if flt(sle.actual_qty) > 0)
@@ -131,53 +154,128 @@ def collect_transfer_additional_cost_failures(doc, gl_rows: list[dict] | None) -
 	if incoming != row_amounts:
 		failures.append(f"{label}: transfer incoming SLE {incoming} != sum of row.amount {row_amounts}")
 
-	if gl_rows is not None:
-		failures.extend(_collect_gl_failures(doc, label, sles, costs, gl_rows))
+	if check_gl:
+		failures.extend(collect_transfer_gl_failures(doc))
 	return failures
 
 
-def _collect_gl_failures(doc, label: str, sles: list, costs: dict[str, float], gl_rows: list[dict]) -> list[str]:
-	"""Compare every GL account with the SLE legs and cost lines that own it.
+def _posting_key(leg, dimensions: list[str]) -> tuple:
+	"""Account and accounting dimensions: the fields that keep Core GL rows apart."""
+	return (
+		leg.get("account"),
+		*(leg.get(field) or None for field in ("cost_center", "project", *dimensions)),
+	)
 
-	``expected`` holds the largest gross value each side may carry. Netting legs of
-	one account is allowed; posting anything twice exceeds the bound even when the
-	duplicate cancels itself out.
+
+def _expected_gl(doc, sles: list, dimensions: list[str]) -> dict[tuple, dict[str, float]]:
+	"""Exact debit and credit per account and accounting dimensions.
+
+	Same construction as Core: each SLE posts its signed value on the warehouse
+	account and the opposite on the row's expense account, and each cost share
+	credits the cost account and takes the same amount off the expense account.
+	Legs with one key are netted, so a transfer inside one stock account expects
+	only the cost on it, and a transfer between two accounts expects both legs.
 	"""
-	expected = defaultdict(lambda: {"debit": 0.0, "credit": 0.0})
-	rows = {row.name: row for row in doc.get("items") or []}
-	account_map = doc.get_inventory_account_map()
-	failures = []
+	from erpnext_extensions.iran_accounting.domain.gl_cost_center_allocation import (
+		distribute_gl_based_on_cost_center_allocation_irr,
+	)
 
+	account_map = doc.get_inventory_account_map()
+	rows = {row.name: row for row in doc.get("items") or []}
+
+	def leg(row, account, project=None, **amounts):
+		return frappe._dict(
+			{field: row.get(field) or doc.get(field) for field in dimensions},
+			account=account,
+			cost_center=row.get("cost_center"),
+			project=project or doc.get("project"),
+			company=doc.company,
+			posting_date=doc.posting_date,
+			**amounts,
+		)
+
+	stock_legs, cost_legs = [], []
 	for sle in sles:
-		row = rows.get(sle.voucher_detail_no)
-		if not row:
-			failures.append(f"{label}: SLE {sle.name} has no matching Stock Entry row")
-			continue
+		row = rows[sle.voucher_detail_no]
 		side = "t_warehouse" if flt(sle.actual_qty) > 0 else "s_warehouse"
 		account = doc.get_inventory_account_dict(row, account_map, warehouse_field=side).get("account")
 		value = flt(sle.stock_value_difference)
-		expected[account]["debit" if value > 0 else "credit"] += abs(value)
+		project = sle.project or row.get("project")
+		stock_legs.append(leg(row, account, project, debit=value))
+		stock_legs.append(leg(row, row.expense_account, project, debit=-value))
+	# Core posts cost shares with the document's project, not the row's.
+	for row, account, _amount, base_amount in doc.get_additional_cost_split():
+		cost_legs.append(leg(row, account, credit=flt(base_amount)))
+		cost_legs.append(leg(row, row.expense_account, credit=-flt(base_amount)))
+
+	def allocate(legs):
+		return distribute_gl_based_on_cost_center_allocation_irr(legs, from_repost=True)
+
+	stock_net = defaultdict(float)
+	for entry in allocate(stock_legs):
+		stock_net[_posting_key(entry, dimensions)] += flt(entry.debit)
+	expected = defaultdict(lambda: {"debit": 0.0, "credit": 0.0})
+	for key, net in stock_net.items():
+		expected[key]["debit" if net > 0 else "credit"] = abs(net)
+	for entry in allocate(cost_legs):
+		expected[_posting_key(entry, dimensions)]["credit"] += flt(entry.credit)
+	for amounts in expected.values():
+		if amounts["credit"] < 0:
+			amounts["debit"] -= amounts["credit"]
+			amounts["credit"] = 0.0
+	return expected
+
+
+def _collect_gl_failures(doc, label: str, sles: list, costs: dict[str, float]) -> list[str]:
+	"""Compare active GL debits and credits, separately, with the expected postings.
+
+	Several GL rows may share a key as long as their totals match. Net balances are
+	never compared on their own: a debit and credit pair that cancels out would pass.
+	"""
+	rows = {row.name for row in doc.get("items") or []}
+	unmatched = [sle.name for sle in sles if sle.voucher_detail_no not in rows]
+	if unmatched:
+		return [f"{label}: SLE {name} has no matching Stock Entry row" for name in unmatched]
+
+	failures = []
+	split = defaultdict(float)
+	for _row, account, _amount, base_amount in doc.get_additional_cost_split():
+		split[account] += flt(base_amount)
 	for account, cost in costs.items():
-		expected[account]["credit" if cost > 0 else "debit"] += abs(cost)
+		if split[account] != cost:
+			failures.append(f"{label}: cost split {split[account]} on {account} != additional cost {cost}")
 
+	dimensions = get_accounting_dimensions()
+	expected = _expected_gl(doc, sles, dimensions)
 	posted = defaultdict(lambda: {"debit": 0.0, "credit": 0.0})
-	for gl in gl_rows:
-		posted[gl.get("account")]["debit"] += flt(gl.get("debit"))
-		posted[gl.get("account")]["credit"] += flt(gl.get("credit"))
+	for gl in frappe.get_all(
+		"GL Entry",
+		filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
+		fields=["account", "cost_center", "project", *dimensions, "debit", "credit"],
+	):
+		posted[_posting_key(gl, dimensions)]["debit"] += flt(gl.debit)
+		posted[_posting_key(gl, dimensions)]["credit"] += flt(gl.credit)
 
-	debit = sum(p["debit"] for p in posted.values())
-	credit = sum(p["credit"] for p in posted.values())
+	debit = sum(amounts["debit"] for amounts in posted.values())
+	credit = sum(amounts["credit"] for amounts in posted.values())
 	if debit != credit:
 		failures.append(f"{label}: GL debit {debit} != credit {credit}")
 
-	for account in sorted(set(expected) | set(posted), key=str):
-		exp, act = expected[account], posted[account]
-		exp_net, act_net = exp["debit"] - exp["credit"], act["debit"] - act["credit"]
-		if act_net != exp_net:
-			failures.append(f"{label}: GL net {act_net} on {account} != expected {exp_net}")
+	for key in sorted(set(expected) | set(posted), key=str):
+		exp, act = expected[key], posted[key]
+		if exp == act:
+			continue
+		if not any(exp.values()):
+			problem = "unexpected GL"
+		elif not any(act.values()):
+			problem = "missing GL"
 		elif act["debit"] > exp["debit"] or act["credit"] > exp["credit"]:
-			failures.append(
-				f"{label}: unexpected or duplicate GL on {account}: debit/credit {act['debit']}/{act['credit']} "
-				f"exceeds expected {exp['debit']}/{exp['credit']}"
-			)
+			problem = "excess or duplicate GL"
+		else:
+			problem = "incomplete GL"
+		where = " / ".join(str(part) for part in key if part)
+		failures.append(
+			f"{label}: {problem} on {where}: debit/credit {act['debit']}/{act['credit']}, "
+			f"expected {exp['debit']}/{exp['credit']}"
+		)
 	return failures

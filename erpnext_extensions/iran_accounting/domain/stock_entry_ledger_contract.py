@@ -24,6 +24,7 @@ from erpnext_extensions.iran_accounting.domain.stock_entry_sync import (
 )
 from erpnext_extensions.iran_accounting.domain.transfer_additional_cost import (
 	collect_transfer_additional_cost_failures,
+	collect_transfer_gl_failures,
 	transfer_has_additional_cost,
 )
 from erpnext_extensions.iran_accounting.validation import (
@@ -36,7 +37,6 @@ from erpnext_extensions.iran_accounting.validation import (
 )
 from erpnext_extensions.iran_accounting.zero_value_transfer import (
 	ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES,
-	expected_balanced_transfer_gl_magnitude,
 )
 
 
@@ -601,11 +601,7 @@ def collect_ledger_contract_failures(voucher_no: str, company: str) -> list[str]
 	signed_net = signed_net_row_amount_sum(doc)
 	transfer_with_cost = transfer_has_additional_cost(doc)
 	if transfer_with_cost:
-		failures.extend(
-			collect_transfer_additional_cost_failures(
-				doc, fetch_gl_rows("Stock Entry", voucher_no) if doc.docstatus == 1 else None
-			)
-		)
+		failures.extend(collect_transfer_additional_cost_failures(doc, check_gl=doc.docstatus == 1))
 	elif doc.purpose in ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES and flt(doc.value_difference) == 0:
 		if sle_sum != 0:
 			failures.append(
@@ -644,14 +640,9 @@ def collect_ledger_contract_failures(voucher_no: str, company: str) -> list[str]
 		gl_stock_net = _gl_stock_account_net(gl_rows, company)
 
 		if transfer_with_cost:
-			pass  # GL already compared account by account above
+			pass  # GL debits and credits already compared above
 		elif doc.purpose in ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES and flt(doc.value_difference) == 0:
-			expected_gl_mag = expected_balanced_transfer_gl_magnitude(doc)
-			if max(debit, credit) != expected_gl_mag:
-				failures.append(
-					f"{doc.doctype} {doc.name}: GL magnitude {max(debit, credit)} "
-					f"!= expected transfer GL {expected_gl_mag}"
-				)
+			failures.extend(collect_transfer_gl_failures(doc))
 		else:
 			if abs(gl_stock_net) != abs(sle_sum):
 				failures.append(
