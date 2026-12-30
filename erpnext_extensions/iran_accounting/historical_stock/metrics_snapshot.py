@@ -210,8 +210,6 @@ def worker_queue_status(queue: str = "long") -> dict:
 		matched_qnames = set()
 		if frappe_q is not None and getattr(frappe_q, "name", None):
 			matched_qnames.add(frappe_q.name)
-		queue_scoped_names = {getattr(w, "name", None) for w in queue_scoped}
-
 		for w in workers:
 			state = ""
 			try:
@@ -222,8 +220,9 @@ def worker_queue_status(queue: str = "long") -> dict:
 				continue
 			if not _worker_heartbeat_fresh(w):
 				continue
-			# Accept if queue-scoped registry listed this worker, or classic listen check.
-			if getattr(w, "name", None) not in queue_scoped_names and not _worker_listens(w, queue):
+			# Queue-scoped RQ registration is not proof of consumption. Empty
+			# ``queues`` remains WORKER_UNAVAILABLE even with a fresh heartbeat.
+			if not _worker_listens(w, queue):
 				continue
 			out["workers_for_queue"] += 1
 			out["worker_names"].append(w.name)
