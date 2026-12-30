@@ -811,6 +811,19 @@ def _patch_stock_entry():
 
 	get_gl_entries._iran_stock_entry_gl_wrapper = True
 	StockEntry.get_gl_entries = get_gl_entries
+
+	# Whole-rial Additional Cost shares for IRR transfers (Core splits at 2 decimals).
+	core_cost_split = getattr(StockEntry, "get_additional_cost_split", None)
+	if core_cost_split:
+
+		def get_additional_cost_split(self):
+			from erpnext_extensions.iran_accounting.domain.transfer_additional_cost import (
+				split_additional_cost_in_whole_rials,
+			)
+
+			return split_additional_cost_in_whole_rials(self, core_cost_split(self))
+
+		StockEntry.get_additional_cost_split = get_additional_cost_split
 	StockEntry._iran_patched = True
 	_patch_stock_entry_pre_core_bridge()
 
