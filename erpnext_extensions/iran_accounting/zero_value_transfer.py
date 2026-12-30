@@ -80,6 +80,16 @@ def _should_force_balanced_transfer_gl(self, precision):
 	if self.purpose not in ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES:
 		return False
 
+	# ERPNext 16.64.1 copies transfer ``amount`` (basic + additional/LCV) onto
+	# both incoming and outgoing totals, so value_difference stays 0 even when
+	# additional costs must credit an expense account. Core get_gl_entries owns
+	# those expense legs; the balanced inventory-only builder does not.
+	if flt(getattr(self, "total_additional_costs", 0)):
+		return False
+	for row in self.get("items") or []:
+		if flt(row.get("additional_cost")) or flt(row.get("landed_cost_voucher_amount")):
+			return False
+
 	_refresh_zero_value_transfer_totals(self)
 	incoming = flt(self.total_incoming_value, precision)
 	outgoing = flt(self.total_outgoing_value, precision)

@@ -12,6 +12,11 @@ from erpnext_extensions.iran_accounting.domain.stock_entry_sync import (
 	stock_entry_row_amount,
 	sum_stock_entry_row_amounts,
 )
+from erpnext_extensions.iran_accounting.domain.transfer_additional_cost import (
+	collect_transfer_additional_cost_failures,
+	collect_transfer_gl_failures,
+	transfer_has_additional_cost,
+)
 from erpnext_extensions.iran_accounting.validation import fetch_gl_rows, gl_debit_credit_totals
 
 
@@ -62,22 +67,26 @@ def assert_stock_entry_ledger_determinism(voucher_no: str, company: str) -> dict
 	sle_pos = sle_positive_movement_sum("Stock Entry", voucher_no)
 	row_gross = sum_stock_entry_row_amounts(doc)
 
-	debit, credit = gl_debit_credit_totals(fetch_gl_rows("Stock Entry", voucher_no))
+	gl_rows = fetch_gl_rows("Stock Entry", voucher_no)
+	debit, credit = gl_debit_credit_totals(gl_rows)
 	gl_mag = max(abs(debit), abs(credit))
 
 	from erpnext_extensions.iran_accounting.zero_value_transfer import (
 		ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES,
-		expected_balanced_transfer_gl_magnitude,
 	)
 
-	if doc.purpose in ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES and flt(doc.value_difference) == 0:
-		expected_gl = expected_balanced_transfer_gl_magnitude(doc)
+	if transfer_has_additional_cost(doc):
 		if sle_pos != flt(doc.total_incoming_value):
 			failures.append(
 				f"transfer incoming SLE {sle_pos} != row total incoming {flt(doc.total_incoming_value)}"
 			)
-		if gl_mag != expected_gl:
-			failures.append(f"GL magnitude {gl_mag} != expected transfer GL {expected_gl}")
+		failures.extend(collect_transfer_additional_cost_failures(doc))
+	elif doc.purpose in ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES and flt(doc.value_difference) == 0:
+		if sle_pos != flt(doc.total_incoming_value):
+			failures.append(
+				f"transfer incoming SLE {sle_pos} != row total incoming {flt(doc.total_incoming_value)}"
+			)
+		failures.extend(collect_transfer_gl_failures(doc))
 	else:
 		if abs(sle_sum) != row_gross and doc.purpose in ("Material Receipt", "Material Issue"):
 			failures.append(f"|Σ SLE| {abs(sle_sum)} != Σ row.amount {row_gross}")

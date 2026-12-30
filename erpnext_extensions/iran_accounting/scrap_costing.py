@@ -276,6 +276,10 @@ def permit_scrap_zero_valuation(doc, method=None) -> None:
 	"""
 	if doc.doctype != "Stock Entry" or doc.purpose != "Manufacture":
 		return
+	# Core 16.64.1 prices Manufacture scrap from warehouse valuation as of the
+	# posting date. The Iran allow-zero bridge must not run on non-IRR companies.
+	if not is_irr_company(doc.company):
+		return
 	for row in doc.get("items") or []:
 		if not is_scrap_row(row):
 			continue

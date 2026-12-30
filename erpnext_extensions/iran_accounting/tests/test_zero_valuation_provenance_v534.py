@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -169,16 +170,21 @@ class TestRuntimeGuardProvenance(unittest.TestCase):
 		doc.get = lambda k, d=None: doc.items if k == "items" else getattr(doc, k, d)
 		return doc
 
+	@contextmanager
 	def _guard_ctx(self, prov):
 		import frappe
 
 		frappe.flags.stock_entry_before_submit = True
 		frappe.flags.historical_stock_repair = False
 		frappe.flags.skip_lost_rate_guard = False
-		return patch(
+		with patch(
+			"erpnext_extensions.iran_accounting.historical_stock.runtime_guard.is_irr_company",
+			return_value=True,
+		), patch(
 			"erpnext_extensions.iran_accounting.historical_stock.runtime_guard.provenance_as_of",
 			return_value=prov,
-		)
+		):
+			yield
 
 	def test_a_allows_proven_legitimate_zero(self):
 		rows = [
@@ -598,9 +604,12 @@ class TestLeftoverMaRivHook(unittest.TestCase):
 		from frappe.model.document import Document
 
 		riv = doc_events["Repost Item Valuation"]
-		self.assertEqual(
-			riv["on_change"],
+		on_change = riv["on_change"]
+		if isinstance(on_change, str):
+			on_change = [on_change]
+		self.assertIn(
 			"erpnext_extensions.iran_accounting.historical_stock.leftover_ma.on_repost_item_valuation_update",
+			on_change,
 		)
 		src = inspect.getsource(Document.db_set)
 		self.assertIn('self.run_method("on_change")', src)

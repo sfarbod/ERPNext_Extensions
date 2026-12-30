@@ -109,6 +109,14 @@ def validate_stock_entry(doc, method=None):
 	from erpnext_extensions.iran_accounting.e2e_bootstrap import apply_stock_entry_site_defaults
 
 	apply_stock_entry_site_defaults(doc)
+	# Purpose-scoped: Material Transfer and Manufacture only. Runs for every
+	# company, and before the IRR early return, so a negative cost row cannot
+	# be saved or submitted on those two purposes.
+	from erpnext_extensions.iran_accounting.domain.negative_additional_cost import (
+		assert_no_negative_additional_cost,
+	)
+
+	assert_no_negative_additional_cost(doc)
 	# Manufacturing Dimension Uniformity is enforced only in before_submit_stock_entry
 	# so Manufacture / MTfM Draft Save can persist for manual dimension correction.
 	if not is_irr_company(doc.company):
@@ -162,6 +170,8 @@ def before_submit_stock_entry(doc, method=None):
 	apply_production_posting_order(doc)
 	frappe.flags.stock_entry_before_submit = True
 	try:
+		# validate_stock_entry already rejects a negative Additional Cost row
+		# for Material Transfer and Manufacture, including on this submit path.
 		validate_stock_entry(doc, method)
 		from erpnext_extensions.iran_accounting.historical_stock.runtime_guard import (
 			assert_outgoing_rates_not_silently_zeroed,

@@ -154,7 +154,9 @@ def throw_valuation_integrity(
 		payload.setdefault("basic_amount", _entry_get(row, "basic_amount"))
 		payload.setdefault("additional_cost", _entry_get(row, "additional_cost"))
 		payload.setdefault("landed_cost_voucher_amount", _entry_get(row, "landed_cost_voucher_amount"))
-		payload.setdefault("secondary_item_type", _entry_get(row, "secondary_item_type") or _entry_get(row, "type"))
+		payload.setdefault(
+			"secondary_item_type", _entry_get(row, "secondary_item_type") or _entry_get(row, "type")
+		)
 		payload.setdefault("valuation_type", _entry_get(row, "valuation_type"))
 		payload.setdefault("is_finished_item", _entry_get(row, "is_finished_item"))
 		payload.setdefault("purpose", payload.get("purpose") or (doc and _entry_get(doc, "purpose")))
@@ -396,6 +398,7 @@ def enforce_zero_qty_terminal_stock_value(sle) -> bool:
 	_align_engine_empty_warehouse_stock_value(cleared)
 	return True
 
+
 def restore_vanilla_zero_qty_terminal_stock_value(sle, vanilla_stock_value, vanilla_qty_after) -> None:
 	"""Keep vanilla's empty-warehouse value after Iran Stock Entry sync.
 
@@ -471,11 +474,7 @@ def assert_manufacture_value_pool(doc) -> None:
 	company = _entry_get(doc, "company")
 	quantum = _quantum(company)
 	outgoing = sum(flt(row.get("amount")) for row in rows if row.get("s_warehouse"))
-	other_incoming = sum(
-		flt(row.get("amount"))
-		for row in rows
-		if _incoming_se_row(row) and row is not fg
-	)
+	other_incoming = sum(flt(row.get("amount")) for row in rows if _incoming_se_row(row) and row is not fg)
 	incoming_capitalized = sum(
 		flt(row.get("additional_cost")) + flt(row.get("landed_cost_voucher_amount"))
 		for row in rows
@@ -705,16 +704,87 @@ def apply_irr_stock_entry_contract_after_calculate(doc) -> None:
 	assert_stock_entry_valuation_integrity(doc, engine=engine)
 
 
+def restore_transfer_rows_from_outgoing_sle(doc) -> None:
+	"""Keep IRR transfer rows equal to the stock that actually left the source.
+
+	Repost recalculates ``basic_amount`` as quantity times the integer rate.
+	A moving-average value that does not divide evenly is then one rial away
+	from the outgoing Stock Ledger Entry, and the header totals follow that
+	product. The outgoing ledger is already updated when this runs; the
+	incoming ledger is not, so the row is rebuilt from the outgoing value
+	plus the additional cost allocated on the restored basic amounts.
+	"""
+	from erpnext_extensions.iran_accounting.domain.currency import (
+		integer_valuation_rate_from_amount,
+	)
+	from erpnext_extensions.iran_accounting.domain.qty_rate_amount import (
+		compose_stock_entry_row_amount,
+	)
+	from erpnext_extensions.iran_accounting.zero_value_transfer import (
+		ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES,
+	)
+
+	if not doc or doc.purpose not in ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES:
+		return
+	if not is_irr_company(doc.company):
+		return
+
+	currency = get_company_currency(doc.company)
+	restored = False
+	for row in doc.get("items") or []:
+		if not (row.get("s_warehouse") and row.get("t_warehouse") and row.get("name")):
+			continue
+		outgoing = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{
+				"voucher_type": doc.doctype,
+				"voucher_no": doc.name,
+				"voucher_detail_no": row.name,
+				"warehouse": row.s_warehouse,
+				"is_cancelled": 0,
+				"actual_qty": ("<", 0),
+			},
+			"stock_value_difference",
+		)
+		if outgoing is None:
+			continue
+		row.basic_amount = abs(flt(outgoing))
+		restored = True
+	if not restored:
+		return
+
+	doc.distribute_additional_costs()
+	for row in doc.get("items") or []:
+		if not (row.get("s_warehouse") and row.get("t_warehouse")):
+			continue
+		if row.get("additional_cost") not in (None, ""):
+			row.additional_cost = round_currency(row.additional_cost, currency)
+		if row.get("landed_cost_voucher_amount") not in (None, ""):
+			row.landed_cost_voucher_amount = round_currency(row.landed_cost_voucher_amount, currency)
+		row.amount = compose_stock_entry_row_amount(row, currency)
+		qty = flt(row.get("transfer_qty") if row.get("transfer_qty") not in (None, "") else row.get("qty"))
+		if qty and flt(row.amount):
+			row.valuation_rate = integer_valuation_rate_from_amount(row.amount, qty, currency)
+	if hasattr(doc, "set_total_incoming_outgoing_value"):
+		doc.set_total_incoming_outgoing_value()
+
+
 def persist_stock_entry_after_recalculate(stock_entry, voucher_detail_no) -> None:
 	"""Preserve ERPNext 16.34.2 recalculate persist rules after Iran contract."""
 	stock_entry.db_update()
 	update_additional_cost_rows = bool(stock_entry.get("additional_costs"))
+	from erpnext_extensions.iran_accounting.zero_value_transfer import (
+		ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES,
+	)
+
+	transfer = stock_entry.purpose in ZERO_VALUE_TRANSFER_STOCK_ENTRY_PURPOSES
 	for row in stock_entry.items:
 		if (
 			row.name == voucher_detail_no
 			or (not row.s_warehouse and row.t_warehouse)
 			or stock_entry.purpose in ["Manufacture", "Repack"]
 			or (update_additional_cost_rows and row.t_warehouse)
+			or (transfer and row.s_warehouse and row.t_warehouse)
 		):
 			row.db_update()
 
@@ -774,8 +844,7 @@ def is_iran_riv_gl_handlers_active() -> bool:
 		dcd_mod = getattr(dcd, "__module__", "") or ""
 		mge_mod = getattr(mge, "__module__", "") or ""
 		return (
-			"erpnext_extensions.iran_accounting" in dcd_mod
-			or bool(getattr(gl, "_iran_patched", None))
+			"erpnext_extensions.iran_accounting" in dcd_mod or bool(getattr(gl, "_iran_patched", None))
 		) and (
 			"erpnext_extensions.iran_accounting" in mge_mod
 			or bool(getattr(StockController, "_iran_original_make_gl_entries", None))
@@ -842,14 +911,13 @@ def make_recalculate_amounts_wrapper(original):
 			stock_entry.flags = frappe._dict()
 		stock_entry.flags.via_repost = True
 		try:
-			stock_entry.calculate_rate_and_amount(
-				reset_outgoing_rate=False, raise_error_if_no_rate=False
-			)
+			stock_entry.calculate_rate_and_amount(reset_outgoing_rate=False, raise_error_if_no_rate=False)
 			apply_irr_stock_entry_contract_after_calculate(stock_entry)
 			# Hard I2/I5 for persist — ignore RIV soft-skip. Soft-skip means
 			# "do not invent SLE poison"; it must never mean "write SE poison".
 			assert_manufacture_repack_incoming_amounts(stock_entry)
 			assert_manufacture_value_pool(stock_entry)
+			restore_transfer_rows_from_outgoing_sle(stock_entry)
 		except ValuationIntegrityError as exc:
 			if snapshot:
 				restore_stock_entry_economics(snapshot)

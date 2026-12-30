@@ -119,7 +119,9 @@ def _batch_sabe_history(batch_no: str | None) -> list[dict]:
 		return []
 	return frappe.db.sql(
 		"""
-		SELECT sbb.voucher_type, sbb.voucher_no, sbb.posting_date, sbb.posting_time,
+		SELECT sbb.voucher_type, sbb.voucher_no, sbb.posting_datetime,
+		       DATE(sbb.posting_datetime) AS posting_date,
+		       TIME(sbb.posting_datetime) AS posting_time,
 		       sbe.warehouse, sbe.qty, sbe.incoming_rate, sbe.outgoing_rate,
 		       sbe.stock_value_difference, sbe.batch_no, sbb.name AS bundle
 		FROM `tabSerial and Batch Entry` sbe
@@ -127,7 +129,7 @@ def _batch_sabe_history(batch_no: str | None) -> list[dict]:
 		WHERE sbe.batch_no=%s
 		  AND IFNULL(sbb.is_cancelled,0)=0
 		  AND IFNULL(sbb.docstatus,1)=1
-		ORDER BY sbb.posting_date, sbb.posting_time, sbb.creation, sbe.idx
+		ORDER BY sbb.posting_datetime, sbb.creation, sbe.idx
 		""",
 		(batch_no,),
 		as_dict=True,

@@ -27,7 +27,7 @@ from erpnext_extensions.iran_accounting.historical_stock import (
 from erpnext_extensions.iran_accounting.historical_stock.util import g
 from erpnext_extensions.iran_accounting.stock_posting_order.replay import sle_poison_reason
 
-# Voucher types whose ``posting_date`` is authoritative when SABB.posting_date is NULL.
+# Voucher types whose ``posting_date`` is authoritative when SABB.posting_datetime is NULL.
 _VOUCHER_POSTING_DATE_TYPES = frozenset(
 	{
 		"Purchase Receipt",
@@ -665,12 +665,19 @@ def _stock_rate_precision() -> int:
 		return 0
 
 
-def _voucher_posting_date(voucher_type: str | None, voucher_no: str | None):
-	"""Resolve posting_date from the source voucher when SABB.posting_date is NULL.
+def _row_get(row, key, default=None):
+	if isinstance(row, dict):
+		return row.get(key, default)
+	return getattr(row, key, default)
 
-	Many Serial and Batch Bundle rows have NULL posting_date even when the parent
-	Purchase Receipt / Stock Entry is dated. Treating NULL as "always before"
-	lets *future* receipts poison unanimous inbound rates for earlier transfers.
+
+def _voucher_posting_date(voucher_type: str | None, voucher_no: str | None):
+	"""Resolve posting_date from the source voucher when SABB.posting_datetime is NULL.
+
+	ERPNext 16.64.1 stores Serial and Batch Bundle chronology on
+	``posting_datetime``. A NULL bundle timestamp must not be treated as
+	"always before": that lets *future* receipts poison unanimous inbound
+	rates for earlier transfers. Fall back to the parent voucher date.
 	"""
 	if not voucher_type or not voucher_no:
 		return None
@@ -682,12 +689,16 @@ def _voucher_posting_date(voucher_type: str | None, voucher_no: str | None):
 
 
 def _effective_sabb_posting_date(row) -> object | None:
-	"""SABB posting_date, else the voucher's posting_date."""
-	pd = getattr(row, "posting_date", None) or (row.get("posting_date") if isinstance(row, dict) else None)
+	"""SABB posting_datetime date, else the voucher's posting_date."""
+	pdt = _row_get(row, "posting_datetime")
+	if pdt:
+		return getdate(pdt)
+	# Unit-test / already-normalized rows may still carry a date-only value.
+	pd = _row_get(row, "posting_date")
 	if pd:
 		return getdate(pd)
-	vt = getattr(row, "voucher_type", None) or (row.get("voucher_type") if isinstance(row, dict) else None)
-	vn = getattr(row, "voucher_no", None) or (row.get("voucher_no") if isinstance(row, dict) else None)
+	vt = _row_get(row, "voucher_type")
+	vn = _row_get(row, "voucher_no")
 	resolved = _voucher_posting_date(vt, vn)
 	return getdate(resolved) if resolved else None
 
@@ -781,7 +792,7 @@ def _batch_inward_sabb_rate(
 	cannot self-authorize a rate. When ``warehouse`` is set, only that warehouse's
 	inward rows are considered (avoids cross-warehouse mixed-rate false negatives).
 
-	SABB.posting_date is often NULL; effective chronology falls back to the parent
+	SABB.posting_datetime can be NULL; effective chronology falls back to the parent
 	voucher posting_date so later Purchase Receipts cannot poison earlier transfers.
 	"""
 	if not item or not batch or not before_date:
@@ -801,7 +812,8 @@ def _batch_inward_sabb_rate(
 		args.append(warehouse)
 	rows = frappe.db.sql(
 		f"""
-		SELECT sabb.voucher_type, sabb.voucher_no, sabb.posting_date,
+		SELECT sabb.voucher_type, sabb.voucher_no, sabb.posting_datetime,
+		       DATE(sabb.posting_datetime) AS posting_date,
 		       sbe.qty, sbe.incoming_rate
 		FROM `tabSerial and Batch Entry` sbe
 		JOIN `tabSerial and Batch Bundle` sabb ON sabb.name = sbe.parent
@@ -812,7 +824,7 @@ def _batch_inward_sabb_rate(
 		  AND ABS(IFNULL(sbe.incoming_rate, 0)) > %s
 		  {exclude_sql}
 		  {wh_sql}
-		ORDER BY sabb.posting_date, sabb.creation
+		ORDER BY sabb.posting_datetime, sabb.creation
 		""",
 		args,
 		as_dict=True,
@@ -858,7 +870,8 @@ def _batch_stock_reco_rate(
 		args.append(warehouse)
 	rows = frappe.db.sql(
 		f"""
-		SELECT sabb.voucher_no, sabb.voucher_type, sabb.posting_date, sbe.qty,
+		SELECT sabb.voucher_no, sabb.voucher_type, sabb.posting_datetime,
+		       DATE(sabb.posting_datetime) AS posting_date, sbe.qty,
 		       sbe.incoming_rate, sbe.warehouse
 		FROM `tabSerial and Batch Entry` sbe
 		JOIN `tabSerial and Batch Bundle` sabb ON sabb.name = sbe.parent
@@ -869,7 +882,7 @@ def _batch_stock_reco_rate(
 		  AND sbe.qty > 0
 		  AND ABS(IFNULL(sbe.incoming_rate, 0)) > %s
 		  {wh_sql}
-		ORDER BY sabb.posting_date, sabb.creation
+		ORDER BY sabb.posting_datetime, sabb.creation
 		""",
 		args,
 		as_dict=True,

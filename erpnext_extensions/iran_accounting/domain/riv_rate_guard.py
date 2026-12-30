@@ -718,6 +718,7 @@ def persist_irr_contract_after_recalculate(voucher_no: str) -> None:
 	from erpnext_extensions.iran_accounting.domain.currency import is_irr_company
 	from erpnext_extensions.iran_accounting.domain.riv_valuation_guard import (
 		apply_irr_stock_entry_contract_after_calculate,
+		restore_transfer_rows_from_outgoing_sle,
 	)
 
 	doc = frappe.get_doc("Stock Entry", voucher_no)
@@ -725,6 +726,7 @@ def persist_irr_contract_after_recalculate(voucher_no: str) -> None:
 		return
 
 	apply_irr_stock_entry_contract_after_calculate(doc)
+	restore_transfer_rows_from_outgoing_sle(doc)
 
 	for row in doc.get("items") or []:
 		frappe.db.set_value(

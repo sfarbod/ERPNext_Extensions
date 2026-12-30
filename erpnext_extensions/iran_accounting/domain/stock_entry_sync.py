@@ -34,6 +34,7 @@ from erpnext_extensions.iran_accounting.domain.riv_valuation_guard import (
 	assert_non_negative_magnitude,
 	enforce_zero_qty_terminal_stock_value,
 )
+from erpnext_extensions.iran_accounting.domain.transfer_additional_cost import outgoing_leg_additional_cost
 
 # Purposes where ERPNext Core stock valuation (MA / batch / SABB) owns the
 # outgoing movement. Document SED must not override that movement unless the
@@ -318,8 +319,11 @@ def conserve_transfer_inward_from_outward_sle(sle, row, purpose: str | None, ccy
 		sle.get("voucher_detail_no") if hasattr(sle, "get") else getattr(sle, "voucher_detail_no", None)
 	)
 	# Restore SED amount that Core recalculate_amounts inflated via rate×qty.
+	# align_sed adds additional_cost itself, so pass the outward (basic) value.
 	if detail_no and abs(flt(_row_get("amount") or 0) - magnitude) > 0.5:
-		align_sed_from_native_outgoing_sle(sle, row, rate, movement, ccy)
+		basic_value = float(round_currency(abs(flt(outward)), ccy))
+		basic_rate = float(round_monetary_rate(basic_value / qty, ccy)) if qty > 1e-9 else 0.0
+		align_sed_from_native_outgoing_sle(sle, row, basic_rate, basic_value, ccy)
 	return True
 
 
@@ -963,9 +967,10 @@ def sync_irr_sle_from_stock_entry_row(sle) -> None:
 			_repair_empty_warehouse_valuation_continuity(sle, row=row, ccy=ccy, purpose=purpose)
 			enforce_irr_sle_unit_rates_integer(sle, ccy)
 			return
+		source_leg_cost = outgoing_leg_additional_cost(row, sle.actual_qty, purpose)
 		movement = round_currency(
 			signed_movement_from_row_amount(
-				magnitude,
+				magnitude - source_leg_cost,
 				flt(sle.actual_qty),
 				sle=sle,
 				row=row,
@@ -973,6 +978,8 @@ def sync_irr_sle_from_stock_entry_row(sle) -> None:
 			ccy,
 		)
 		rate = _sle_rate_from_row(row, ccy)
+		if source_leg_cost:
+			rate = float(round_monetary_rate(row.basic_rate or 0, ccy))
 		if flt(sle.actual_qty) > 0 and rate < 0:
 			throw_valuation_integrity(
 				"I1",
@@ -1019,7 +1026,13 @@ def sum_stock_entry_row_amounts(doc) -> float:
 
 
 def assert_stock_entry_row_sle_mirror(voucher_no: str, company: str) -> list[str]:
+	"""Each SLE equals signed row.amount.
+
+	The outgoing leg of a transfer row excludes the row's additional cost, which
+	is added to inventory at the target warehouse only.
+	"""
 	failures = []
+	purpose = frappe.db.get_value("Stock Entry", voucher_no, "purpose")
 	sles = frappe.get_all(
 		"Stock Ledger Entry",
 		filters={"voucher_type": "Stock Entry", "voucher_no": voucher_no, "is_cancelled": 0},
@@ -1040,12 +1053,15 @@ def assert_stock_entry_row_sle_mirror(voucher_no: str, company: str) -> list[str
 				"landed_cost_voucher_amount",
 				"valuation_rate",
 				"amount",
+				"s_warehouse",
+				"t_warehouse",
 			],
 			as_dict=True,
 		)
 		if not row:
 			continue
 		mag = stock_entry_row_amount(row, company)
+		mag -= outgoing_leg_additional_cost(row, sle.actual_qty, purpose)
 		expected = signed_movement_from_row_amount(mag, flt(sle.actual_qty))
 		if flt(sle.stock_value_difference) != expected:
 			failures.append(f"SLE {sle.name}: movement {sle.stock_value_difference} != row mirror {expected}")
