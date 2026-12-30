@@ -37,6 +37,42 @@ def _integer_irr_rate(rate: float, company: str | None, currency: str | None = N
 	return rate
 
 
+def get_bundle_batch_numbers(serial_and_batch_bundle: str | None) -> list[str]:
+	"""Unique batch numbers from Serial and Batch Bundle entries.
+
+	Duplicate slices of the same batch collapse to one identity. The first
+	bundle row is not treated as the valuation batch when several distinct
+	batches are present.
+	"""
+	if not serial_and_batch_bundle:
+		return []
+
+	from erpnext.stock.serial_batch_bundle import get_batch_nos
+
+	batches = get_batch_nos(serial_and_batch_bundle) or {}
+	return [batch for batch in batches if batch]
+
+
+def resolve_batch_no_for_stock_valuation(
+	*,
+	batch_no: str | None,
+	serial_and_batch_bundle: str | None,
+) -> tuple[str | None, list[str]]:
+	"""Resolve batch identity for Priority-2 stock valuation.
+
+	A populated item ``batch_no`` is kept. When it is empty, a single bundle
+	batch is used. Multiple bundle batches leave ``batch_no`` empty so Core
+	values the whole bundle in ledger order.
+	"""
+	if batch_no:
+		return batch_no, []
+
+	bundle_batches = get_bundle_batch_numbers(serial_and_batch_bundle)
+	if len(bundle_batches) == 1:
+		return bundle_batches[0], bundle_batches
+	return None, bundle_batches
+
+
 def get_valid_stock_valuation_rate(
 	*,
 	item_code: str,
@@ -59,8 +95,20 @@ def get_valid_stock_valuation_rate(
 	from erpnext.stock.utils import _get_incoming_rate
 
 	has_batch_no = cint(frappe.get_cached_value("Item", item_code, "has_batch_no"))
+	resolved_batch_no = batch_no
 	if has_batch_no:
-		if not batch_no or not frappe.db.exists("Batch", batch_no):
+		resolved_batch_no, bundle_batches = resolve_batch_no_for_stock_valuation(
+			batch_no=batch_no,
+			serial_and_batch_bundle=serial_and_batch_bundle,
+		)
+		if resolved_batch_no:
+			if not frappe.db.exists("Batch", resolved_batch_no):
+				# Unknown item-level batch is not valid batch valuation evidence.
+				return 0.0
+		elif bundle_batches:
+			if any(not frappe.db.exists("Batch", batch) for batch in bundle_batches):
+				return 0.0
+		else:
 			# Missing / unknown batch is not valid batch valuation evidence.
 			return 0.0
 
@@ -70,7 +118,7 @@ def get_valid_stock_valuation_rate(
 		"posting_date": posting_date,
 		"posting_time": posting_time,
 		"qty": qty,
-		"batch_no": batch_no,
+		"batch_no": resolved_batch_no,
 		"serial_and_batch_bundle": serial_and_batch_bundle,
 		"company": company,
 		"voucher_type": voucher_type,

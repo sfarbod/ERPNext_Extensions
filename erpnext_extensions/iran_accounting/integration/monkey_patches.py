@@ -2209,6 +2209,7 @@ def _patch_standalone_return_foc_valuation():
 		allow_zero = 0
 		warehouse = None
 		batch_no = None
+		serial_and_batch_bundle = None
 		qty = None
 		company = None
 		sales_rate = None
@@ -2216,19 +2217,29 @@ def _patch_standalone_return_foc_valuation():
 			allow_zero = cint(item_row.get("allow_zero_valuation_rate"))
 			warehouse = item_row.get("warehouse")
 			batch_no = item_row.get("batch_no")
+			serial_and_batch_bundle = item_row.get("serial_and_batch_bundle")
 			qty = item_row.get("stock_qty") or item_row.get("qty")
 			sales_rate = item_row.get("rate")
 		elif voucher_detail_no:
 			row = frappe.db.get_value(
 				f"{voucher_type} Item",
 				voucher_detail_no,
-				["allow_zero_valuation_rate", "warehouse", "batch_no", "stock_qty", "qty", "rate"],
+				[
+					"allow_zero_valuation_rate",
+					"warehouse",
+					"batch_no",
+					"serial_and_batch_bundle",
+					"stock_qty",
+					"qty",
+					"rate",
+				],
 				as_dict=1,
 			)
 			if row:
 				allow_zero = cint(row.allow_zero_valuation_rate)
 				warehouse = row.warehouse
 				batch_no = row.batch_no
+				serial_and_batch_bundle = row.serial_and_batch_bundle
 				qty = row.stock_qty or row.qty
 				sales_rate = row.rate
 		if sle:
@@ -2236,6 +2247,7 @@ def _patch_standalone_return_foc_valuation():
 			company = sle.get("company")
 			qty = qty if qty is not None else sle.get("actual_qty")
 			batch_no = batch_no or sle.get("batch_no")
+			serial_and_batch_bundle = serial_and_batch_bundle or sle.get("serial_and_batch_bundle")
 
 		company = company or frappe.get_cached_value(voucher_type, voucher_no, "company")
 		posting_date = None
@@ -2261,6 +2273,7 @@ def _patch_standalone_return_foc_valuation():
 			posting_time=posting_time,
 			qty=qty,
 			batch_no=batch_no,
+			serial_and_batch_bundle=serial_and_batch_bundle,
 			voucher_type=voucher_type,
 			voucher_no=voucher_no,
 			voucher_detail_no=voucher_detail_no,
