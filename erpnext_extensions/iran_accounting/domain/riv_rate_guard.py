@@ -443,6 +443,10 @@ _SUPPORTED_FRAPPE_MINOR = frozenset(
 # ERPNext 16.64.1 / Frappe 16.68.0: update_rate / recalculate fingerprints
 # identical to 16.64.0 / 16.60.0 (revalidated on tagged 16.64.1 sources and
 # live ERPNext 16.64.1 / Frappe 16.68.0). ERPNext minor remains 16.64.
+# ERPNext 16.64.2 / Frappe 16.68.0: update_rate / recalculate fingerprints
+# identical to 16.64.1 (revalidated on tagged 16.64.2 sources and live
+# ERPNext 16.64.2 / Frappe 16.68.0). ERPNext minor remains 16.64.
+# Frappe 16.69 remains blocked.
 _FN_FINGERPRINTS = {
 	"update_rate_on_stock_entry": {
 		"signature": "(self, sle, outgoing_rate)",

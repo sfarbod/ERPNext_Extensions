@@ -813,17 +813,19 @@ def _patch_stock_entry():
 	StockEntry.get_gl_entries = get_gl_entries
 
 	# Whole-rial Additional Cost shares for IRR transfers (Core splits at 2 decimals).
-	core_cost_split = getattr(StockEntry, "get_additional_cost_split", None)
-	if core_cost_split:
+	# ERPNext 16.64+ provides StockEntry.get_additional_cost_split. ERPNext 16.60
+	# does not; the 16.60 shim rebuilds the same tuples from Core allocation.
+	from erpnext_extensions.iran_accounting.domain.transfer_additional_cost import (
+		legacy_additional_cost_split,
+		split_additional_cost_in_whole_rials,
+	)
 
-		def get_additional_cost_split(self):
-			from erpnext_extensions.iran_accounting.domain.transfer_additional_cost import (
-				split_additional_cost_in_whole_rials,
-			)
+	core_cost_split = getattr(StockEntry, "get_additional_cost_split", None) or legacy_additional_cost_split
 
-			return split_additional_cost_in_whole_rials(self, core_cost_split(self))
+	def get_additional_cost_split(self):
+		return split_additional_cost_in_whole_rials(self, core_cost_split(self))
 
-		StockEntry.get_additional_cost_split = get_additional_cost_split
+	StockEntry.get_additional_cost_split = get_additional_cost_split
 	StockEntry._iran_patched = True
 	_patch_stock_entry_pre_core_bridge()
 
@@ -1114,18 +1116,18 @@ def _bind_iran_general_ledger_entry_filters(gl):
 
 
 # Fail-closed fingerprint of vanilla general_ledger.make_entry.
-# Primary: ERPNext 16.54.0–16.64.0 (keyword-only from_reversal; body identical
-# on 16.60.0 and live 16.64.0 — revalidated against tagged sources).
+# Primary: ERPNext 16.54.0–16.64.2 (keyword-only from_reversal; body identical
+# on 16.60.0, 16.64.0, 16.64.1 and live 16.64.2 — revalidated against tagged sources).
 # Alternate: ERPNext ≤16.53.x (no from_reversal) — still allow-listed for
 # previously supported minors on the RIV/UVR version table.
 _MAKE_ENTRY_FINGERPRINT = {
 	"signatures": (
-		# ERPNext 16.54.0+ / 16.60.x–16.64.0
+		# ERPNext 16.54.0+ / 16.60.x–16.64.2
 		"(args, adv_adj, update_outstanding, from_repost=False, *, from_reversal=False)",
 		# ERPNext ≤16.53.x
 		"(args, adv_adj, update_outstanding, from_repost=False)",
 	),
-	# ERPNext 16.54.0–16.64.0 (sets gle.flags.from_reversal)
+	# ERPNext 16.54.0–16.64.2 (sets gle.flags.from_reversal)
 	"source_sha256": "60cc26d9e2b3905c368fdbc438ae420f4767a0442251ab7efa8e5a92714e078b",
 	"source_sha256_alternates": (
 		# ERPNext ≤16.53.0 (no from_reversal)

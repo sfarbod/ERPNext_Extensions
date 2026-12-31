@@ -28,7 +28,8 @@ from erpnext_extensions.stock_extensions.job_card_component_return.eligibility i
 # Up to 16.60 core refuses every return while the Work Order is open.
 _LEGACY_SHA256 = "9c50bb7b9d1972827bf8e168c5c7c8ee79aa5ff7bf27b80f9624a370604de911"
 _LEGACY_MINOR = frozenset({"16.36", "16.37", "16.51", "16.52", "16.53", "16.54", "16.55", "16.60"})
-# From 16.62 core also accepts a return against a draft Job Card (computed on the 16.64.1 source).
+# From 16.62 core also accepts a return against a draft Job Card (computed on the
+# 16.64.1 source and revalidated on tagged/live 16.64.2; digest unchanged).
 _DRAFT_RETURN_SHA256 = "bd7ba317ef0fcee0bcbeee28cd0813b59b667a3b0dd7a464ff111948b09e9a33"
 _DRAFT_RETURN_MINOR = frozenset({"16.62", "16.63", "16.64"})
 

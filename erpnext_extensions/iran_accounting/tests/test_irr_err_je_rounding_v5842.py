@@ -75,7 +75,7 @@ def _accounts(company):
 
 class TestRoundingContractsV5842(unittest.TestCase):
 	def test_version(self):
-		self.assertEqual(__version__, "5.9.5")
+		self.assertEqual(__version__, "5.9.6")
 
 	def test_half_up_products(self):
 		self.assertEqual(round_currency(1566261702.25, "IRR"), 1566261702)
