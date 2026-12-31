@@ -383,27 +383,23 @@ class TestJobCardComponentReturnV542(unittest.TestCase):
 	def test_N35_patch_fingerprint_enabled(self):
 		import erpnext
 
-		from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
-			major_minor,
-			source_sha256,
+		from erpnext_extensions.iran_accounting.domain.riv_rate_guard import source_sha256
+		from erpnext_extensions.stock_extensions.job_card_component_return.patch import (
+			_DRAFT_RETURN_SHA256,
 		)
-		from erpnext_extensions.stock_extensions.job_card_component_return.patch import _SUPPORTED_CORE
 
-		erp_mm = major_minor(erpnext.__version__)
 		from erpnext.stock.doctype.stock_entry.stock_entry import StockEntry
 
+		apply_patch()
 		core = getattr(StockEntry, "_ee_jc_component_return_original", None) or (
 			StockEntry.validate_work_order_status_for_return
 		)
 		digest = source_sha256(core)
-		supported = erp_mm in _SUPPORTED_CORE.get(digest, ())
-		if supported:
-			self.assertTrue(bypass_enabled(), "bypass must be enabled on allow-listed Core")
-		else:
-			self.assertFalse(
-				bypass_enabled(),
-				"bypass must stay fail-closed on unsupported Core fingerprint/version",
-			)
+		self.assertEqual(erpnext.__version__, "16.64.2")
+		self.assertEqual(digest, _DRAFT_RETURN_SHA256)
+		self.assertFalse(bypass_enabled(), "16.64.2 uses Core Job Card validation; bypass stays off")
+		self.assertTrue(getattr(StockEntry, "_ee_jc_component_return_core_allows_draft", False))
+		self.assertFalse(getattr(StockEntry.validate_work_order_status_for_return, "_ee_jc_return_wrap", False))
 
 	def test_N30_idempotent_decide(self):
 		with (
@@ -482,9 +478,9 @@ class TestJobCardComponentReturnV542(unittest.TestCase):
 
 
 class TestCoreLegalReturns(unittest.TestCase):
-	"""What the wrap leaves to ERPNext, on both supported Core semantics."""
+	"""ERPNext 16.64.2 leaves Job Card return validation to Core."""
 
-	def _run(self, *, core_allows_draft, decision=None, wo_status="In Process"):
+	def _run(self, *, digest, decision=None, wo_status="In Process"):
 		from erpnext.stock.doctype.stock_entry.stock_entry import StockEntry
 
 		core = MagicMock(return_value="core")
@@ -494,33 +490,30 @@ class TestCoreLegalReturns(unittest.TestCase):
 			patch.object(StockEntry, return_patch._ATTR_FLAG, False, create=True),
 			patch.object(StockEntry, return_patch._ATTR_ORIGINAL, core, create=True),
 			patch.object(StockEntry, return_patch._ATTR_BYPASS_ENABLED, True, create=True),
-			patch.object(StockEntry, return_patch._ATTR_CORE_ALLOWS_DRAFT, core_allows_draft, create=True),
 			patch.object(StockEntry, "validate_work_order_status_for_return", core),
-			patch.object(return_patch, "source_sha256", return_value=(
-				return_patch._DRAFT_RETURN_SHA256 if core_allows_draft else return_patch._LEGACY_SHA256
-			)),
-			patch.object(return_patch, "major_minor", return_value="16.64" if core_allows_draft else "16.60"),
-			patch.object(return_patch, "decide_work_order_status_bypass", decide),
+			patch.object(return_patch, "source_sha256", return_value=digest),
 		):
 			core._ee_jc_return_wrap = False
 			return_patch.apply_patch()
+			self.assertFalse(return_patch.bypass_enabled())
 			StockEntry.validate_work_order_status_for_return(entry)
 		return core.called, decide.called
 
 	def test_core_with_draft_returns_decides_alone(self):
-		self.assertEqual(self._run(core_allows_draft=True), (True, False))
+		self.assertEqual(self._run(digest=return_patch._DRAFT_RETURN_SHA256), (True, False))
 
-	def test_older_core_uses_the_evidence_check(self):
-		self.assertEqual(self._run(core_allows_draft=False), (False, True))
+	def test_legacy_16_60_digest_does_not_enable_the_evidence_bypass(self):
+		self.assertEqual(self._run(digest=return_patch._LEGACY_SHA256), (True, False))
 
-	def test_finished_work_order_skips_the_evidence_check(self):
+	def test_finished_work_order_uses_core(self):
 		for status in ("Completed", "Closed"):
-			self.assertEqual(self._run(core_allows_draft=False, wo_status=status), (True, False))
+			self.assertEqual(
+				self._run(digest=return_patch._DRAFT_RETURN_SHA256, wo_status=status),
+				(True, False),
+			)
 
-	def test_unproven_return_is_refused(self):
-		blocked = BypassDecision(allow=False, is_attempted_jc_return=True, code="X", message="no evidence")
-		with self.assertRaises(frappe.ValidationError):
-			self._run(core_allows_draft=False, decision=blocked)
+	def test_unknown_digest_leaves_core_fail_closed(self):
+		self.assertEqual(self._run(digest="0" * 64), (True, False))
 
 
 class TestCanaryPOJOB10492(unittest.TestCase):

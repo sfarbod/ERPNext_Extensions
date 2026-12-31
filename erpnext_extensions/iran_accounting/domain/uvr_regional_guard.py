@@ -2,7 +2,7 @@
 """Upgrade-guarded IRR binding for update_regional_item_valuation_rate (end of UVR).
 
 Fail-closed twin of riv_rate_guard:
-1. Explicit ERPNext/Frappe major.minor allow-list (no wildcards).
+1. Explicit ERPNext/Frappe exact-version allow-list (no wildcards, no minor matching).
 2. Fingerprint BuyingController.update_valuation_rate + vanilla
    update_regional_item_valuation_rate (annotation-insensitive signature +
    normalized AST/source of executable body).
@@ -31,6 +31,9 @@ import frappe
 from frappe import _
 
 from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
+	_SUPPORTED_ERPNEXT_MINOR,
+	_SUPPORTED_FRAPPE_MINOR,
+	assert_supported_runtime_versions,
 	major_minor,
 	normalize_callable_signature,
 	normalize_function_source,
@@ -38,7 +41,7 @@ from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
 )
 
 # ---------------------------------------------------------------------------
-# Explicit support allow-list (major.minor). Unknown versions → BLOCK.
+# Explicit support allow-list (exact versions). Unknown versions → BLOCK.
 # Fingerprints measured on ERPNext 16.31.1 / Frappe 16.30.0; revalidated
 # identical on ERPNext 16.32.0 / Frappe 16.31.0, ERPNext 16.33.0 /
 # Frappe 16.32.0, ERPNext 16.34.1 / Frappe 16.33.0, and ERPNext 16.35.0 /
@@ -66,73 +69,17 @@ from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
 # ERPNext 16.64.1 / Frappe 16.68.0: UVR + regional stub fingerprints identical
 # to 16.64.0 / 16.60.0 (revalidated on tagged 16.64.1 sources and live
 # ERPNext 16.64.1 / Frappe 16.68.0). ERPNext minor remains 16.64.
+# ERPNext 16.64.2 / Frappe 16.68.0: UVR + regional stub fingerprints identical
+# to 16.64.1 (revalidated on tagged 16.64.2 sources and live ERPNext 16.64.2 /
+# Frappe 16.68.0). Only ERPNext 16.64.2 is supported. Frappe 16.69 remains blocked.
+# Older UVR fingerprint alternates were removed with the pre-16.64.2 paths.
 # ---------------------------------------------------------------------------
-
-_SUPPORTED_ERPNEXT_MINOR = frozenset(
-	{
-		"16.29",
-		"16.30",
-		"16.31",
-		"16.32",
-		"16.33",
-		"16.34",
-		"16.35",
-		"16.36",
-		"16.37",
-		"16.51",
-		"16.52",
-		"16.53",
-		"16.54",
-		"16.55",
-		"16.60",
-		"16.61",
-		"16.62",
-		"16.63",
-		"16.64",
-	}
-)
-_SUPPORTED_FRAPPE_MINOR = frozenset(
-	{
-		"16.29",
-		"16.30",
-		"16.31",
-		"16.32",
-		"16.33",
-		"16.34",
-		"16.35",
-		"16.36",
-		"16.52",
-		"16.53",
-		"16.54",
-		"16.60",
-		"16.61",
-		"16.62",
-		"16.63",
-		"16.64",
-		"16.65",
-		"16.66",
-		"16.67",
-		"16.68",
-	}
-)
 
 _FN_FINGERPRINTS = {
 	"update_valuation_rate": {
 		"signature": "(self, reset_outgoing_rate=True)",
-		# ERPNext 16.60.0 — get_transit_amount + get_valued_stock_qty
+		# ERPNext 16.64.2 — get_transit_amount + get_valued_stock_qty
 		"source_sha256": "d7f82c31e181a4bf62068a8ac76e1f8f6715acce4b3ab15c8a6f878c8f4ff88a",
-		"source_sha256_alternates": (
-			# ERPNext 16.29 / 16.30 (round_floats_in without do_not_round_fields)
-			"5e898d6e97ff7b39f56c0f710b83b9e69a7c0ae08a97dae10eaf32f0c12c7bac",
-			# ERPNext 16.31.x–16.35.x (do_not_round_fields for conversion_factor)
-			"a09fe875f076df168c16faaf18a281da824c052160672dcf44c163c6f1166f63",
-			# ERPNext 16.36.x–16.37.0 (get_internal_transfer_qty for internal PR)
-			"8d254a90a2c0db491abada5742dfd5dfab2b6f847745d15cb052951e6dadca3e",
-			# ERPNext 16.51.1–16.53.0 (get_stock_qty for stock-UOM qty in UVR)
-			"a50a2116d80a2cbdf85cb228120a6eaa7169bbf4baafc376edb5e1c341f1c505",
-			# ERPNext 16.54.0–16.55.0 (rejected materials use base_net_rate)
-			"20f9bb9617d1b44171819b5fa52df7ed61b9d798971080f8d0fc459c35234d15",
-		),
 		"must_contain": ("update_regional_item_valuation_rate",),
 	},
 	"update_regional_item_valuation_rate": {
@@ -419,23 +366,10 @@ def assert_erpnext_uvr_regional_patch_supported() -> None:
 	from erpnext.controllers.buying_controller import BuyingController
 
 	erp_ver = getattr(erpnext, "__version__", "")
-	fr_ver = getattr(frappe, "__version__", "")
-	erp_mm, fr_mm = major_minor(erp_ver), major_minor(fr_ver)
-
-	if erp_mm not in _SUPPORTED_ERPNEXT_MINOR:
-		raise RuntimeError(
-			_(
-				"IRR Upgrade Guard: update_valuation_rate fingerprint unsupported on ERPNext {0}. "
-				"UVR integerization patch not installed. Allow-list: {1}."
-			).format(erp_ver, ", ".join(sorted(_SUPPORTED_ERPNEXT_MINOR)))
-		)
-	if fr_mm not in _SUPPORTED_FRAPPE_MINOR:
-		raise RuntimeError(
-			_(
-				"IRR Upgrade Guard: Frappe {0} is not on the explicit support allow-list ({1}). "
-				"UVR integerization patch not installed."
-			).format(fr_ver, ", ".join(sorted(_SUPPORTED_FRAPPE_MINOR)))
-		)
+	try:
+		assert_supported_runtime_versions("IRR Upgrade Guard")
+	except RuntimeError as exc:
+		raise RuntimeError(f"{exc} UVR integerization patch not installed.") from exc
 
 	if not hasattr(BuyingController, "update_valuation_rate"):
 		raise RuntimeError(

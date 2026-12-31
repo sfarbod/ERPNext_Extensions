@@ -1,5 +1,7 @@
 # erpnext_extensions 5.8.16 — ERPNext 16.60 / 16.63 compatibility
 
+> Current policy correction: erpnext_extensions **5.9.6** supports ERPNext **16.64.2** only. The 16.60.0 support described in this historical 5.8.16 note is not current support.
+
 ## Overview
 
 Release **5.8.16** extends the Iran accounting upgrade-guard allow-lists so Desk

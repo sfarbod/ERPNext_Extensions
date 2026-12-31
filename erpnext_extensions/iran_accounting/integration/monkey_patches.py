@@ -33,6 +33,12 @@ def _apply_monkey_patches():
 	from erpnext_extensions.iran_accounting.worker.guard import ensure_runtime_ready
 
 	ensure_runtime_ready()
+	from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
+		assert_supported_runtime_versions,
+	)
+
+	# Fail closed before any compatibility path can install.
+	assert_supported_runtime_versions("erpnext_extensions bootstrap")
 	if not _PATCHED:
 		_PATCHED = True
 		_patch_stock_controller()
@@ -69,10 +75,8 @@ def _apply_monkey_patches():
 	_patch_job_card_alternative_transfer()
 	# Idempotent: ERPNext #68700 / PR #68701 — semi-FG corrective cost ZeroDivision.
 	_patch_bom_operations_cost()
-	# TEMPORARY ERPNext COMPATIBILITY FIX (v5.8.12)
-	# Upstream issues: ERPNext #70027 (PR #70192), #69519 (PR #69885)
-	# Target ERPNext version: 16.60.x
-	# REMOVE once installed ERPNext includes both official fixes.
+	# ERPNext 16.64.2 already contains the official manufacturing fixes.
+	# The 16.60.x backport wrappers are no longer installed.
 	_patch_erpnext_compat_v1660()
 	# Idempotent: ERPNext #59476 compat — PR Additional Discount × PI landed cost.
 	_patch_pr_pi_landed_cost_compat()
@@ -80,7 +84,7 @@ def _apply_monkey_patches():
 	_patch_fa_pr_gl_amount_difference()
 	# Idempotent: Core get_reposting_data must not JSONDecodeError on empty/shared files.
 	_patch_reposting_data_json_safety()
-	# Idempotent: GL make_entry must forward from_reversal (ERPNext 16.54+ / 16.60–16.64).
+	# Idempotent: GL make_entry must forward from_reversal on ERPNext 16.64.2.
 	# Rebind on every apply so long-lived workers pick up the corrective wrapper.
 	_patch_general_ledger()
 	# Idempotent: sum duplicate batch qty in get_batches_from_bundle (v5.8.29).
@@ -271,11 +275,8 @@ def _patch_bom_operations_cost():
 
 
 def _patch_erpnext_compat_v1660():
-	# TEMPORARY ERPNext COMPATIBILITY FIX
-	# Upstream issues: ERPNext #70027 / PR #70192 and #69519 / PR #69885
-	# Target ERPNext version: 16.60.x
-	# REMOVE this compatibility code once the installed ERPNext release
-	# includes the official fixes and regression tests confirm equivalent behavior.
+	# 16.60.x manufacturing wrappers were removed. On ERPNext 16.64.2 this
+	# only records that Core already provides the official costing behavior.
 	from erpnext_extensions.stock_extensions.erpnext_compat_v1660 import apply_all
 
 	apply_all()
@@ -440,9 +441,10 @@ def _patch_repost_compatibility():
 def _preview_gl_columns(get_columns, columns, fields, filters, masked_fields=None):
 	"""Build GL preview columns across ERPNext 16.29–16.64 signatures.
 
-	16.35 made ``currency`` required on ``get_columns``. Current 16.60 / 16.64
-	``stock_controller.get_columns`` also requires ``masked_fields``. Inspect
-	the live signature so older minors keep working.
+	16.35 made ``currency`` required on ``get_columns``. The verified
+	ERPNext 16.64.2 ``stock_controller.get_columns`` also requires
+	``masked_fields``. Inspect the live signature. Only ERPNext 16.64.2
+	is a supported runtime.
 	"""
 	params = inspect.signature(get_columns).parameters
 	currency = erpnext.get_company_currency(filters.company)
@@ -693,7 +695,7 @@ def _patch_stock_reconciliation():
 	)
 
 	# Idempotent even when header patches were installed on a previous apply().
-	# RIV on ERPNext 16.60–16.64 rewrites SR rows via set_row_values_from_ledger
+	# RIV on ERPNext 16.64.2 rewrites SR rows via set_row_values_from_ledger
 	# before GL rebuild; IRR integer truth must be restored at that point.
 	if not getattr(StockReconciliation, "_iran_patched_ledger_row_sync", None):
 		if callable(getattr(StockReconciliation, "set_row_values_from_ledger", None)) and callable(
@@ -813,17 +815,23 @@ def _patch_stock_entry():
 	StockEntry.get_gl_entries = get_gl_entries
 
 	# Whole-rial Additional Cost shares for IRR transfers (Core splits at 2 decimals).
+	# ERPNext 16.64.2 provides StockEntry.get_additional_cost_split. The 16.60
+	# shim was removed with 16.60.0 support.
+	from erpnext_extensions.iran_accounting.domain.transfer_additional_cost import (
+		split_additional_cost_in_whole_rials,
+	)
+
 	core_cost_split = getattr(StockEntry, "get_additional_cost_split", None)
-	if core_cost_split:
+	if not callable(core_cost_split):
+		raise RuntimeError(
+			"ERPNext 16.64.2 StockEntry.get_additional_cost_split is required; "
+			"refusing a compatibility fallback."
+		)
 
-		def get_additional_cost_split(self):
-			from erpnext_extensions.iran_accounting.domain.transfer_additional_cost import (
-				split_additional_cost_in_whole_rials,
-			)
+	def get_additional_cost_split(self):
+		return split_additional_cost_in_whole_rials(self, core_cost_split(self))
 
-			return split_additional_cost_in_whole_rials(self, core_cost_split(self))
-
-		StockEntry.get_additional_cost_split = get_additional_cost_split
+	StockEntry.get_additional_cost_split = get_additional_cost_split
 	StockEntry._iran_patched = True
 	_patch_stock_entry_pre_core_bridge()
 
@@ -1114,23 +1122,15 @@ def _bind_iran_general_ledger_entry_filters(gl):
 
 
 # Fail-closed fingerprint of vanilla general_ledger.make_entry.
-# Primary: ERPNext 16.54.0–16.64.0 (keyword-only from_reversal; body identical
-# on 16.60.0 and live 16.64.0 — revalidated against tagged sources).
-# Alternate: ERPNext ≤16.53.x (no from_reversal) — still allow-listed for
-# previously supported minors on the RIV/UVR version table.
+# Only ERPNext 16.64.2 is supported. The 16.64.2 body keeps keyword-only
+# from_reversal. The pre-16.54 alternate without from_reversal is no longer
+# accepted.
 _MAKE_ENTRY_FINGERPRINT = {
 	"signatures": (
-		# ERPNext 16.54.0+ / 16.60.x–16.64.0
 		"(args, adv_adj, update_outstanding, from_repost=False, *, from_reversal=False)",
-		# ERPNext ≤16.53.x
-		"(args, adv_adj, update_outstanding, from_repost=False)",
 	),
-	# ERPNext 16.54.0–16.64.0 (sets gle.flags.from_reversal)
+	# ERPNext 16.64.2 (sets gle.flags.from_reversal)
 	"source_sha256": "60cc26d9e2b3905c368fdbc438ae420f4767a0442251ab7efa8e5a92714e078b",
-	"source_sha256_alternates": (
-		# ERPNext ≤16.53.0 (no from_reversal)
-		"7e293a47c497bd709a343eadaed6cd1ba2555a86c0ae8c3d844fe9d11915239e",
-	),
 	"must_contain": ("GL Entry", "from_repost"),
 }
 
@@ -1138,29 +1138,13 @@ _MAKE_ENTRY_FINGERPRINT = {
 def assert_make_entry_patch_supported(original_fn) -> None:
 	"""Fail-closed: only wrap a known ERPNext general_ledger.make_entry body."""
 	from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
-		_SUPPORTED_ERPNEXT_MINOR,
-		_SUPPORTED_FRAPPE_MINOR,
-		major_minor,
+		assert_supported_runtime_versions,
 		normalize_callable_signature,
 		normalize_function_source,
 		source_sha256,
 	)
 
-	erp_ver = getattr(erpnext, "__version__", "")
-	fr_ver = getattr(frappe, "__version__", "")
-	erp_mm, fr_mm = major_minor(erp_ver), major_minor(fr_ver)
-	if erp_mm not in _SUPPORTED_ERPNEXT_MINOR:
-		raise RuntimeError(
-			f"GL make_entry guard: ERPNext {erp_ver} is not on the explicit support "
-			f"allow-list ({', '.join(sorted(_SUPPORTED_ERPNEXT_MINOR))}). "
-			"Wrapper not installed."
-		)
-	if fr_mm not in _SUPPORTED_FRAPPE_MINOR:
-		raise RuntimeError(
-			f"GL make_entry guard: Frappe {fr_ver} is not on the explicit support "
-			f"allow-list ({', '.join(sorted(_SUPPORTED_FRAPPE_MINOR))}). "
-			"Wrapper not installed."
-		)
+	assert_supported_runtime_versions("GL make_entry guard")
 
 	sig = normalize_callable_signature(original_fn)
 	accepted_sigs = set(_MAKE_ENTRY_FINGERPRINT["signatures"])
@@ -1290,29 +1274,13 @@ _PRECISION_LOSS_FINGERPRINT = {
 def assert_pattern_a_precision_loss_patch_supported(original_fn) -> None:
 	"""Fail-closed: only wrap a known ERPNext make_precision_loss_gl_entry body."""
 	from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
-		_SUPPORTED_ERPNEXT_MINOR,
-		_SUPPORTED_FRAPPE_MINOR,
-		major_minor,
+		assert_supported_runtime_versions,
 		normalize_callable_signature,
 		normalize_function_source,
 		source_sha256,
 	)
 
-	erp_ver = getattr(erpnext, "__version__", "")
-	fr_ver = getattr(frappe, "__version__", "")
-	erp_mm, fr_mm = major_minor(erp_ver), major_minor(fr_ver)
-	if erp_mm not in _SUPPORTED_ERPNEXT_MINOR:
-		raise RuntimeError(
-			f"Pattern A precision-loss guard: ERPNext {erp_ver} is not on the "
-			f"explicit support allow-list ({', '.join(sorted(_SUPPORTED_ERPNEXT_MINOR))}). "
-			"Wrapper not installed."
-		)
-	if fr_mm not in _SUPPORTED_FRAPPE_MINOR:
-		raise RuntimeError(
-			f"Pattern A precision-loss guard: Frappe {fr_ver} is not on the "
-			f"explicit support allow-list ({', '.join(sorted(_SUPPORTED_FRAPPE_MINOR))}). "
-			"Wrapper not installed."
-		)
+	assert_supported_runtime_versions("Pattern A precision-loss guard")
 
 	sig = normalize_callable_signature(original_fn)
 	if sig != _PRECISION_LOSS_FINGERPRINT["signature"]:

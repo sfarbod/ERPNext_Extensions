@@ -1,5 +1,7 @@
 # erpnext_extensions 5.8.41 — Stock Entry transfer bundle rate hotfix
 
+> Current policy correction: erpnext_extensions **5.9.6** supports ERPNext **16.64.2** only. The ERPNext 16.60.0 transfer-bundle hotfix described in this historical 5.8.41 note is not current support.
+
 ## 1. Release overview
 
 Version **5.8.41** is an urgent hotfix for Material Transfer for Manufacture

@@ -1,5 +1,7 @@
 # erpnext_extensions 5.8.12
 
+> Current policy correction: erpnext_extensions **5.9.6** supports ERPNext **16.64.2** only. The temporary ERPNext 16.60 compatibility described in this historical 5.8.12 note is not current support.
+
 ## Temporary ERPNext 16.60 compatibility — Issues #70027 and #69519
 
 Extension-only temporary backports of official manufacturing fixes that are

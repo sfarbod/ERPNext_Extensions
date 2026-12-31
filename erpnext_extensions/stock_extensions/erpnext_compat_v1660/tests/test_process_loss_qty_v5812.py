@@ -341,12 +341,11 @@ class TestCapabilityDetectionV5815(unittest.TestCase):
 
 class TestApplyPatchLegacyPathV5815(unittest.TestCase):
 	def test_apply_patch_installs_wrappers_when_core_is_1660_style(self):
-		"""Simulated 16.60: install both wrappers and ensure helper is present."""
+		"""Simulated 16.60 Core must not activate the removed backport wrappers."""
 		import erpnext.manufacturing.doctype.bom.bom as bom_mod
 
 		core_cw = bom_mod.add_operating_cost_component_wise
 		core_gq = bom_mod._get_operation_cost_and_qty
-		# Clear prior skip/patch markers from live 16.62 apply_patch runs.
 		for attr in (
 			plq._ATTR_FLAG_CW,
 			plq._ATTR_ORIG_CW,
@@ -362,30 +361,13 @@ class TestApplyPatchLegacyPathV5815(unittest.TestCase):
 			plq, "core_get_qty_handles_job_card_process_loss", return_value=False
 		):
 			apply_patch()
-			self.assertTrue(getattr(bom_mod, plq._ATTR_FLAG_CW))
-			self.assertTrue(getattr(bom_mod, plq._ATTR_FLAG_GQ))
-			self.assertIs(bom_mod.add_operating_cost_component_wise, add_operating_cost_component_wise)
-			self.assertIs(bom_mod._get_operation_cost_and_qty, _get_operation_cost_and_qty)
-			self.assertTrue(hasattr(bom_mod, "get_component_operating_cost"))
-			apply_patch()  # idempotent under forced legacy detection
+			self.assertFalse(getattr(bom_mod, plq._ATTR_FLAG_CW, False))
+			self.assertFalse(getattr(bom_mod, plq._ATTR_FLAG_GQ, False))
+			self.assertIs(bom_mod.add_operating_cost_component_wise, core_cw)
+			self.assertIs(bom_mod._get_operation_cost_and_qty, core_gq)
+			self.assertFalse(getattr(bom_mod, plq._ATTR_SKIP_CW, True))
+			self.assertFalse(getattr(bom_mod, plq._ATTR_SKIP_GQ, True))
 
-		# Restore live Core callables and re-apply real capability detection.
-		bom_mod.add_operating_cost_component_wise = core_cw
-		bom_mod._get_operation_cost_and_qty = core_gq
-		for attr in (
-			plq._ATTR_FLAG_CW,
-			plq._ATTR_ORIG_CW,
-			plq._ATTR_SKIP_CW,
-			plq._ATTR_FLAG_GQ,
-			plq._ATTR_ORIG_GQ,
-			plq._ATTR_SKIP_GQ,
-		):
-			if hasattr(bom_mod, attr):
-				delattr(bom_mod, attr)
-		if getattr(bom_mod.get_component_operating_cost, "__module__", "").startswith(
-			"erpnext_extensions"
-		):
-			delattr(bom_mod, "get_component_operating_cost")
 		apply_patch()
 
 
@@ -403,28 +385,18 @@ class TestApplyPatchLiveV5815(unittest.TestCase):
 		uses_modern_cw = core_component_wise_uses_get_qty(bom_mod)
 		handles_loss = core_get_qty_handles_job_card_process_loss(bom_mod)
 
-		if uses_modern_cw:
-			# ERPNext 16.62+: must keep Core component-wise (no missing-helper path)
-			self.assertTrue(getattr(bom_mod, plq._ATTR_SKIP_CW, False))
-			self.assertFalse(getattr(bom_mod, plq._ATTR_FLAG_CW, False))
-			self.assertIsNot(cw_after_first, add_operating_cost_component_wise)
-			# Calling Core CW must not require get_component_operating_cost
-			self.assertNotIn(
-				"get_component_operating_cost",
-				plq._callable_source(cw_after_first),
-			)
-		else:
-			self.assertTrue(getattr(bom_mod, plq._ATTR_FLAG_CW, False))
-			self.assertIs(cw_after_first, add_operating_cost_component_wise)
-			self.assertTrue(hasattr(bom_mod, "get_component_operating_cost"))
-
-		if handles_loss and uses_modern_cw:
-			# Full upstream fix present — qty helper left alone
-			self.assertTrue(getattr(bom_mod, plq._ATTR_SKIP_GQ, False))
-			self.assertFalse(getattr(bom_mod, plq._ATTR_FLAG_GQ, False))
-		elif not handles_loss:
-			self.assertTrue(getattr(bom_mod, plq._ATTR_FLAG_GQ, False))
-			self.assertIs(gq_after_first, _get_operation_cost_and_qty)
+		self.assertTrue(uses_modern_cw)
+		self.assertTrue(handles_loss)
+		self.assertTrue(getattr(bom_mod, plq._ATTR_SKIP_CW, False))
+		self.assertFalse(getattr(bom_mod, plq._ATTR_FLAG_CW, False))
+		self.assertIsNot(cw_after_first, add_operating_cost_component_wise)
+		self.assertNotIn(
+			"get_component_operating_cost",
+			plq._callable_source(cw_after_first),
+		)
+		self.assertTrue(getattr(bom_mod, plq._ATTR_SKIP_GQ, False))
+		self.assertFalse(getattr(bom_mod, plq._ATTR_FLAG_GQ, False))
+		self.assertIsNot(gq_after_first, _get_operation_cost_and_qty)
 
 	def test_record_output_chain_imports_without_attribute_error(self):
 		"""Smoke: Job Card Record Output helpers resolve on this ERPNext build."""

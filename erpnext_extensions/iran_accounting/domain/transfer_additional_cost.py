@@ -62,6 +62,33 @@ def additional_cost_by_account(doc) -> dict[str, float]:
 	return {account: flt(round_currency(amount, ccy)) for account, amount in costs.items()}
 
 
+def split_by_weights(amount: float, weights: list[float], precision: int) -> list[float]:
+	"""Running-total split from ERPNext 16.64.2 Core."""
+	from erpnext.stock.doctype.stock_entry.stock_entry import split_by_weights as core_split
+
+	return core_split(amount, weights, precision)
+
+
+def additional_cost_split(doc) -> list[tuple]:
+	"""Return ERPNext 16.64.2 Additional Cost shares for a Stock Entry."""
+	method = getattr(doc, "get_additional_cost_split", None)
+	if not callable(method):
+		raise RuntimeError(
+			"ERPNext 16.64.2 StockEntry.get_additional_cost_split is required; "
+			"refusing a compatibility fallback."
+		)
+	return method()
+
+
+def core_has_native_additional_cost_split() -> bool:
+	"""True when installed ERPNext Core defines StockEntry.get_additional_cost_split."""
+	import inspect
+
+	from erpnext.stock.doctype.stock_entry.stock_entry import StockEntry
+
+	return "def get_additional_cost_split" in inspect.getsource(StockEntry)
+
+
 def split_additional_cost_in_whole_rials(doc, split: list[tuple]) -> list[tuple]:
 	"""Re-split Core's shares so whole-rial rows still add up to the cost.
 
@@ -73,8 +100,6 @@ def split_additional_cost_in_whole_rials(doc, split: list[tuple]) -> list[tuple]
 		return split
 	if not is_irr_company(doc.company):
 		return split
-
-	from erpnext.stock.doctype.stock_entry.stock_entry import split_by_weights
 
 	incoming_items, basis, total_basis = doc.get_additional_cost_allocation()
 	weights = [flt(row.get(basis)) / total_basis for row in incoming_items]
@@ -133,6 +158,12 @@ def collect_transfer_additional_cost_failures(doc, check_gl: bool = True) -> lis
 	for row in doc.get("items") or []:
 		if flt(row.get("additional_cost")) < 0:
 			failures.append(f"{label} row {row.idx}: additional_cost {row.additional_cost} is negative")
+
+	if not core_has_native_additional_cost_split():
+		failures.append(
+			f"{label}: ERPNext 16.64.2 native Additional Cost split is required"
+		)
+		return failures
 
 	total_cost = sum(costs.values())
 	allocated = sum(flt(row.get("additional_cost")) for row in doc.get("items") or [])
@@ -204,7 +235,7 @@ def _expected_gl(doc, sles: list, dimensions: list[str]) -> dict[tuple, dict[str
 		stock_legs.append(leg(row, account, project, debit=value))
 		stock_legs.append(leg(row, row.expense_account, project, debit=-value))
 	# Core posts cost shares with the document's project, not the row's.
-	for row, account, _amount, base_amount in doc.get_additional_cost_split():
+	for row, account, _amount, base_amount in additional_cost_split(doc):
 		cost_legs.append(leg(row, account, credit=flt(base_amount)))
 		cost_legs.append(leg(row, row.expense_account, credit=-flt(base_amount)))
 
@@ -239,7 +270,7 @@ def _collect_gl_failures(doc, label: str, sles: list, costs: dict[str, float]) -
 
 	failures = []
 	split = defaultdict(float)
-	for _row, account, _amount, base_amount in doc.get_additional_cost_split():
+	for _row, account, _amount, base_amount in additional_cost_split(doc):
 		split[account] += flt(base_amount)
 	for account, cost in costs.items():
 		if split[account] != cost:

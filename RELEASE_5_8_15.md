@@ -1,5 +1,7 @@
 # erpnext_extensions 5.8.15 — ERPNext 16.60 / 16.62 Job Card Record Output compatibility
 
+> Current policy correction: erpnext_extensions **5.9.6** supports ERPNext **16.64.2** only. The 16.60.x manufacturing compatibility described in this historical 5.8.15 note is not current support.
+
 ## Overview
 
 Release **5.8.15** fixes a production-blocking compatibility failure when recording
