@@ -1,6 +1,169 @@
 # erpnext_extensions 5.9.6 — ERPNext 16.64.2 compatibility
 
-## 1. Release title and version
+## Current compatibility policy
+
+**erpnext_extensions 5.9.6** supports **ERPNext 16.64.2 only**.
+
+| Component | Supported version |
+|---|---|
+| erpnext_extensions | 5.9.6 |
+| ERPNext | 16.64.2 |
+| Frappe | 16.68.0 |
+| HRMS | 16.60.3 |
+
+ERPNext 16.60.0, 16.64.0, 16.64.1, 16.65.x, and every other ERPNext version are unsupported. Frappe 16.69.x is unsupported. Runtime guards use exact version strings. Minor matching is not used.
+
+This note records source inspection, runtime fingerprints, development-site migrate/build, and the tests that were actually executed. It is not a push, tag, merge, or production deployment.
+
+## Compatibility Policy Correction — ERPNext 16.64.2 Only
+
+The original 5.9.6 release commit `f82c0311478005cc52ecf22d46b3ad820af8b4f9` claimed ERPNext 16.64.2 and ERPNext 16.60.0 support together. That dual-support policy is withdrawn. Extension version remains **5.9.6**. No 5.9.7 release was created.
+
+### Policy
+
+- The only supported ERPNext version is **16.64.2**.
+- ERPNext **16.60.0** support is intentionally removed.
+- The previous 16.60 compatibility tests are historical evidence only. They must not be interpreted as current support.
+- Verified Frappe version: **16.68.0**.
+- Verified HRMS version: **16.60.3**.
+- If the runtime is not this verified stack, support is not claimed.
+
+### Removed 16.60.0 compatibility paths
+
+- Exact-version allow-lists replaced the previous major.minor sets that accepted 16.60.0 and every 16.64.x patch.
+- Older RIV and UVR fingerprint alternates for pre-16.64.2 Core bodies were removed.
+- The 16.60-only GL `make_entry` fingerprint alternate was removed. The 16.64.2 `from_reversal` fingerprint remains.
+- The 16.60 Additional Cost shim and running-total fallback were removed. Missing `StockEntry.get_additional_cost_split` now fails closed.
+- The 16.60 manufacturing process-loss and zero-hour wrappers are no longer installed. Leftover wrappers are restored to Core.
+- The 16.60 Job Card evidence-based bypass is no longer installed. The historical 16.60 digest is no longer accepted.
+- The 16.60 transfer-bundle wrap and `additional_cost / transfer_qty` fallback were removed. Missing Core helper fails closed.
+- Bootstrap now calls `assert_supported_runtime_versions` before any compatibility path can install.
+
+### Preserved 16.64.2 behavior
+
+Verified ERPNext 16.64.2 functionality was kept:
+
+- GL `from_reversal` forwarding
+- RIV rate updates and amount recalculation
+- UVR regional valuation
+- RAL accounting behavior
+- LCV amount preservation
+- Stock Reconciliation accounting
+- Repost determinism
+- IRR rounding and residual classification
+- Manufacturing process-loss and zero-hour behavior from Core
+- Job Card Core validation
+- Transfer-bundle draft filtering from Core
+- Native Additional Cost split, including the existing negative Additional Cost policy
+- Asset and depreciation guards
+- Facility accounting integrations
+
+Core ERPNext methods and the Core Repost engine were not rewritten.
+
+### Positive compatibility results
+
+Development site `development.localhost`:
+
+- ERPNext 16.64.2 accepted
+- Frappe 16.68.0 accepted
+- HRMS 16.60.3 accepted
+- All required 16.64.2 fingerprints matched
+- GL reversal wrapper installed
+- RIV and UVR wrappers installed
+- Job Card used the 16.64.2 Core path (`bypass_enabled False`, wrap not installed, `core_allows_draft True`)
+- Manufacturing wrappers skipped because Core already provides equivalent behavior
+- Native Additional Cost split used
+- `test_erpnext_16642_compat_v596`: 12/12 OK
+- `test_gl_make_entry_from_reversal_v580`: 7/7 OK
+- `test_uvr_regional_guard`: 30/30 OK
+- `test_process_loss_qty_v5812`: 19/19 OK
+- `test_zero_hour_rate_v5812`: 13/13 OK
+- `test_transfer_bundle_draft_rate`: 10/10 OK
+- `test_transfer_bundle_draft_rate_live`: 4/4 OK
+- Job Card module: 20 ran, skipped 1, OK
+
+### Negative compatibility results
+
+On the live 16.64.2 development runtime, guards rejected:
+
+- ERPNext 16.60.0, 16.64.0, 16.64.1, 16.65.0, 16.65.1, and unknown versions
+- Frappe 16.69.0 and 16.69.1
+- HRMS 16.60.0
+- A mismatched RIV fingerprint
+
+On the isolated ERPNext 16.60.0 runtime (`ee1660.localhost`, Frappe 16.60.2, HRMS 16.60.0), the corrected 5.9.6 guards were loaded without overlaying or migrating the isolated tree. Live bootstrap and RIV/UVR guards rejected ERPNext 16.60.0. No 16.60 compatibility path was installed. The isolated tree was left in its previous dirty state.
+
+### ERPNext 16.64.2 regression results after the correction
+
+| Suite | Ran | Passed | Failed | Errors | Skipped | Result |
+|---|---:|---:|---:|---:|---:|---|
+| `test_erpnext_16642_compat_v596` | 12 | 12 | 0 | 0 | 0 | OK |
+| `test_gl_make_entry_from_reversal_v580` | 7 | 7 | 0 | 0 | 0 | OK |
+| `test_riv_rate_first_preserve` | 20 | 18 | 0 | 2 | 0 | manufacturing-reference Server Script |
+| `test_uvr_regional_guard` | 30 | 30 | 0 | 0 | 0 | OK |
+| `test_repost_accounting_ledger_compat` | 12 | 12 | 0 | 0 | 0 | OK |
+| `test_pr_lcv_amount_preserving_vr_v5625` | 7 | 7 | 0 | 0 | 0 | OK |
+| `test_irr_residual_classification` | 27 | 27 | 0 | 0 | 0 | OK |
+| `test_repost_determinism` | 2 | 2 | 0 | 0 | 0 | OK |
+| `test_sr_gl_and_avg_rate_determinism` | 4 | 3 | 0 | 0 | 1 | known voucher skip |
+| `test_sr_header_hard_patch` | 5 | 5 | 0 | 0 | 0 | OK |
+| `test_pr_legacy_uvr_float_v5528` | 11 | 11 | 0 | 0 | 0 | OK |
+| `test_transfer_bundle_draft_rate` | 10 | 10 | 0 | 0 | 0 | OK |
+| `test_transfer_bundle_draft_rate_live` | 4 | 4 | 0 | 0 | 0 | OK |
+| `test_negative_additional_cost_policy` | 12 | 10 | 0 | 1 | 1 | manufacturing-reference Server Script; fixture skip |
+| `test_transfer_additional_cost` | 18 | 16 | 1 | 0 | 1 | Moving Average vs FIFO fixture; non-IRR skip |
+| `test_stock_entry_gl_delegation` | 8 | 7 | 0 | 1 | 0 | UOM Conversion Factor duplicate |
+| `test_riv_valuation_integrity` | 33 | 24 | 0 | 9 | 0 | manufacturing-reference Server Script |
+| Job Card module | 20 | 19 | 0 | 0 | 1 | canary `PO-JOB10492` is Completed |
+| `test_process_loss_qty_v5812` | 19 | 19 | 0 | 0 | 0 | OK; wrappers skipped |
+| `test_zero_hour_rate_v5812` | 13 | 13 | 0 | 0 | 0 | OK; wrappers skipped |
+| `test_transfer_no_cost_gl_and_fractional_repost` | 6 | 6 | 0 | 0 | 0 | OK |
+| `test_material_transfer_same_stock_account` | 8 | 8 | 0 | 0 | 0 | OK |
+| `test_mfg_neg_addl_component_scrap_v571` | 26 | 26 | 0 | 0 | 0 | OK |
+| `test_native_transfer_gl_sync_v5546` | 10 | 10 | 0 | 0 | 0 | OK |
+| `test_i4_material_transfer_lifecycle` | 10 | 9 | 0 | 1 | 0 | manufacturing-reference Server Script |
+| `test_manufacture_expense_account_v5712` | 21 | 21 | 0 | 0 | 0 | OK |
+| `test_runtime_bootstrap_threads` | 2 | 2 | 0 | 0 | 0 | OK |
+| `test_batch_pool_posting_date` | 7 | 7 | 0 | 0 | 0 | OK |
+| `test_batch_qty_aggregation_v5829` | 26 | 25 | 1 | 0 | 0 | live bundle already aggregated |
+| `test_corrective_cost_zerodiv_v586` | 9 | 9 | 0 | 0 | 0 | OK |
+| `test_irr_err_je_rounding_v5842` | 10 | 9 | 0 | 0 | 1 | live class skipped: no IRR company or missing EUR/IRR/gain accounts |
+| `test_depr_posting_guard_v5817` direct loader | 9 | 9 | 0 | 0 | 0 | OK; `run-tests` hit UOM duplicate during ERPNext record preload |
+| `test_ads_integrity_monitor` | 17 | 17 | 0 | 0 | 0 | OK |
+| `test_ads_integrity_v5834` | 16 | 16 | 0 | 0 | 0 | OK |
+| `test_ads_duplicate_rows_v5833` | 14 | 14 | 0 | 0 | 0 | OK |
+| `test_fixed_asset_reconciliation_v5826` | 25 | 22 | 3 | 0 | 0 | live site data no longer matches hardcoded Refrigerator / Asset 3667 / furniture difference |
+| `test_fixed_asset_reconciliation_actions_v5826` | 19 | 19 | 0 | 0 | 0 | OK |
+| `test_facility_balance_report_v5827` | 25 | 24 | 0 | 0 | 1 | second company missing |
+| `test_pm_balance_report_redesign_v5825` | 11 | 11 | 0 | 0 | 0 | OK |
+| `test_leave_application_overlap_v5823` | 10 | 10 | 0 | 0 | 0 | OK |
+
+Server Scripts were not disabled. Assertions were not weakened. ERPNext 16.60.0 was not used as a supported regression target.
+
+### Migration and build after the correction
+
+Development site only:
+
+- `bench --site development.localhost migrate` completed. DocType, fixture, dashboard, and customization sync ran. Installed extension version after migrate is `5.9.6`.
+- Unrelated infrastructure noise: `flow-server` socket `chmod` traceback during `after_migrate`.
+- `bench build --app erpnext_extensions` completed (`esbuild` 226.528 ms).
+- Production was not migrated.
+
+### Remaining risks and known test limitations
+
+- Development RIV manufacture / MTFM cases remain blocked by the live manufacturing-reference Server Script.
+- Fixture, Server Script, and live-data failures listed above remain classified separately from compatibility guards.
+- Historical 16.60 helper bodies remain in manufacturing modules for unit tests of the removed formulas. `apply_patch()` never installs them.
+- Job Card eligibility helpers remain for historical unit tests. Runtime bypass stays off.
+- Negative version tests on the development site mock `__version__` because the development ERPNext cannot be switched. Isolated ERPNext 16.60.0 was used only as a live negative rejection check.
+- Full ERPNext Core Stock Entry suite was not rerun for this correction.
+- Production was not migrated, and this correction was not pushed, tagged, merged, or deployed.
+
+## Original 5.9.6 release record
+
+The sections below are the original 5.9.6 release record from commit `f82c031`. They describe what that first 5.9.6 commit claimed and tested, including ERPNext 16.60.0. They are historical evidence only. The current policy is the single-version matrix at the top of this note.
+
+### 1. Release title and version
 
 **erpnext_extensions 5.9.6**
 
@@ -8,11 +171,11 @@ Compatibility release for ERPNext **16.64.2**, with existing ERPNext **16.60.0**
 
 This note records source inspection, runtime fingerprints, development-site migrate/build, and the tests that were actually executed. It is not a push, tag, merge, or production deployment.
 
-## 2. Release date
+### 2. Release date
 
 31 December 2026
 
-## 3. Compatibility matrix
+### 3. Compatibility matrix
 
 | Component | Development verification | Isolated 16.60 verification |
 |---|---|---|
@@ -27,7 +190,7 @@ The corresponding Frappe minor for this ERPNext 16.64.x verification is **16.68*
 
 The development bench was found on Frappe 16.69.1 at the start of this release work. Iran accounting bootstrap refused that Frappe version. The development Frappe app was checked out to tagged `v16.68.0` so 16.64.2 verification could run on the already allow-listed Frappe minor. Frappe 16.69 was not added to any allow-list.
 
-## 4. ERPNext 16.64.2 source audit
+### 4. ERPNext 16.64.2 source audit
 
 ERPNext 16.64.2 was compared with the previously verified 16.64.1 sources and with the live 16.64.2 runtime.
 
@@ -70,7 +233,7 @@ Live 16.64.2 runtime after bootstrap:
 - Manufacturing process-loss and zero-hour wrappers skipped because Core already implements the 16.62–16.64.2 costing behavior
 - Core natively provides `StockEntry.get_additional_cost_split`
 
-## 5. Guard changes and fail-closed behavior
+### 5. Guard changes and fail-closed behavior
 
 Allow-list sets were not widened. ERPNext minor `16.64` and Frappe minor `16.68` were already present.
 
@@ -90,7 +253,7 @@ Fail-closed checks retained:
 - Unknown Job Card digests keep Core's own check
 - Unsupported versions do not fall back silently to an unguarded Core path for the guarded methods
 
-## 6. ERPNext 16.60.0 Additional Cost compatibility
+### 6. ERPNext 16.60.0 Additional Cost compatibility
 
 Overlaying 5.9.x onto isolated ERPNext 16.60.0 exposed a real API gap. ERPNext 16.60.0 has `get_additional_cost_allocation` and does not have `get_additional_cost_split` or `split_by_weights`. The 5.9 transfer contract called `doc.get_additional_cost_split()`, so Material Transfer submit failed with `AttributeError`.
 
@@ -104,7 +267,7 @@ ERPNext 16.60 Core still posts proportional Additional Cost GL and can round a 2
 
 The 16.60 manufacturing wrappers remain installed on isolated 16.60 (`skip_process_loss False`, `skip_zero_hour False`). The 16.60 Job Card evidence-based bypass remains enabled (`bypass_enabled True`, `core_allows_draft False`).
 
-## 7. Preserved accounting behavior
+### 7. Preserved accounting behavior
 
 - GL reversal still accepts and forwards keyword-only `from_reversal`
 - RIV, UVR, RAL, LCV, and Core Repost behavior were not rewritten
@@ -113,7 +276,7 @@ The 16.60 manufacturing wrappers remain installed on isolated 16.60 (`skip_proce
   - development voucher `MAT-RECO-2026-03030`
   - isolated voucher `MAT-RECO-2026-00019`
 
-## 8. Development ERPNext 16.64.2 test results
+### 8. Development ERPNext 16.64.2 test results
 
 Site: `development.localhost`  
 ERPNext 16.64.2 / Frappe 16.68.0 / HRMS 16.60.3 / erpnext_extensions 5.9.6
@@ -164,7 +327,7 @@ Command form:
 | `test_pm_balance_report_redesign_v5825` | 11 | 11 | 0 | 0 | 0 | OK |
 | `test_leave_application_overlap_v5823` | 10 | 10 | 0 | 0 | 0 | OK |
 
-### Classification of development failures
+#### Classification of development failures
 
 None of the development failures above were introduced as ERPNext 16.64.2 incompatibilities.
 
@@ -175,7 +338,7 @@ None of the development failures above were introduced as ERPNext 16.64.2 incomp
 
 Server Scripts were not disabled. Assertions were not weakened. Accounting fixtures were not rewritten to obtain passes.
 
-## 9. Isolated ERPNext 16.60.0 regression results
+### 9. Isolated ERPNext 16.60.0 regression results
 
 Bench: `/workspace/development/frappe-bench-1660`  
 Site: `ee1660.localhost`  
@@ -212,7 +375,7 @@ The first isolated RIV run, before the 16.60 shim, reported 20 ran / 16 passed /
 
 `test_transfer_additional_cost` and the Additional Cost case in `test_transfer_no_cost_gl_and_fractional_repost` are 16.64 contract tests. They are not in the isolated 16.60 minimum list. After the 16.60 contract was scoped to Core-native split, those 16.64 assertions fail on 16.60 Core proportional rounding. 16.60 transfer submit no longer raises `AttributeError`.
 
-## 10. Migration and build
+### 10. Migration and build
 
 Development site only:
 
@@ -224,7 +387,7 @@ Development site only:
 
 Isolated 16.60 migrate/build was not required for the Python overlay used in regression. Isolated installed-app metadata therefore still reports 5.8.40 after the tree was restored.
 
-## 11. Known limitations and outstanding risks
+### 11. Known limitations and outstanding risks
 
 - Development RIV manufacture / MTFM cases remain blocked by the live manufacturing-reference Server Script.
 - Isolated GL reversal has one fixture limitation: `Debtors - E16` requires Party Type and Party.
@@ -235,6 +398,6 @@ Isolated 16.60 migrate/build was not required for the Python overlay used in reg
 - Full ERPNext Core Stock Entry suite was not rerun for this 16.64.2 release.
 - Production was not migrated, and this release was not pushed, tagged, merged, or deployed.
 
-## 12. Production data
+### 12. Production data
 
 No production site was migrated. No production data was modified during this release preparation.

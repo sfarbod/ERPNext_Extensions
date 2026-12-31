@@ -364,58 +364,24 @@ def apply_riv_rate_and_recalculate_atomically(
 		raise
 
 # ---------------------------------------------------------------------------
-# Explicit support allow-list (major.minor). Unknown versions → BLOCK.
+# Explicit support allow-list (exact versions). Unknown versions → BLOCK.
 # Fingerprints are normalized AST hashes of the unpatched ERPNext methods.
 # Re-validate and extend this table before enabling on a new ERPNext build.
 # ---------------------------------------------------------------------------
 
-_SUPPORTED_ERPNEXT_MINOR = frozenset(
-	{
-		"16.29",
-		"16.30",
-		"16.31",
-		"16.32",
-		"16.33",
-		"16.34",
-		"16.35",
-		"16.36",
-		"16.37",
-		"16.51",
-		"16.52",
-		"16.53",
-		"16.54",
-		"16.55",
-		"16.60",
-		"16.61",
-		"16.62",
-		"16.63",
-		"16.64",
-	}
-)
-_SUPPORTED_FRAPPE_MINOR = frozenset(
-	{
-		"16.29",
-		"16.30",
-		"16.31",
-		"16.32",
-		"16.33",
-		"16.34",
-		"16.35",
-		"16.36",
-		"16.52",
-		"16.53",
-		"16.54",
-		"16.60",
-		"16.61",
-		"16.62",
-		"16.63",
-		"16.64",
-		"16.65",
-		"16.66",
-		"16.67",
-		"16.68",
-	}
-)
+# v5.9.6 compatibility-policy correction: exact versions only.
+# Minor matching previously accepted every 16.64.x patch and older allow-listed
+# minors, including 16.60.0. Those versions are now rejected.
+SUPPORTED_ERPNEXT_VERSION = "16.64.2"
+SUPPORTED_FRAPPE_VERSION = "16.68.0"
+SUPPORTED_HRMS_VERSION = "16.60.3"
+_SUPPORTED_ERPNEXT_VERSIONS = frozenset({SUPPORTED_ERPNEXT_VERSION})
+_SUPPORTED_FRAPPE_VERSIONS = frozenset({SUPPORTED_FRAPPE_VERSION})
+_SUPPORTED_HRMS_VERSIONS = frozenset({SUPPORTED_HRMS_VERSION})
+# Historical names kept as exact-version sets so existing imports do not
+# silently fall back to major.minor matching.
+_SUPPORTED_ERPNEXT_MINOR = _SUPPORTED_ERPNEXT_VERSIONS
+_SUPPORTED_FRAPPE_MINOR = _SUPPORTED_FRAPPE_VERSIONS
 
 # Fingerprints measured on ERPNext 16.30.0 / Frappe 16.29.0 (also valid for
 # 16.29.x / 16.31.x / 16.32.x / 16.33.x when the method bodies are identical —
@@ -445,45 +411,60 @@ _SUPPORTED_FRAPPE_MINOR = frozenset(
 # live ERPNext 16.64.1 / Frappe 16.68.0). ERPNext minor remains 16.64.
 # ERPNext 16.64.2 / Frappe 16.68.0: update_rate / recalculate fingerprints
 # identical to 16.64.1 (revalidated on tagged 16.64.2 sources and live
-# ERPNext 16.64.2 / Frappe 16.68.0). ERPNext minor remains 16.64.
-# Frappe 16.69 remains blocked.
+# ERPNext 16.64.2 / Frappe 16.68.0). Only ERPNext 16.64.2 is supported.
+# Frappe 16.69 remains blocked. Older fingerprint alternates were removed
+# with the 16.60.0 and earlier-minor compatibility paths.
 _FN_FINGERPRINTS = {
 	"update_rate_on_stock_entry": {
 		"signature": "(self, sle, outgoing_rate)",
-		# ERPNext 16.53.0–16.60.0 — discard from recalculated_stock_entries before rate write
+		# ERPNext 16.64.2
 		"source_sha256": "26fc34437cf03df8d4d224966e0ac2b26987022b8a3038461d00c9ce392baabd",
-		"source_sha256_alternates": (
-			# ERPNext 16.51.1–16.52.x — sle_id gate; no sabb / has_bundle helper
-			"8f413ed88adb038edf752774fd9804303d08ceed9eefd0685708332e04b8afcc",
-			# ERPNext 16.29–16.37 (dependant or is_manufacture_entry_with_sabb)
-			"4665fb8ed4681e52fca822e129105dbc4d9dcac22cc44ba592f0fe0bb3644810",
-		),
 		"must_contain": ("basic_rate", "recalculate_amounts_in_stock_entry"),
 	},
 	"recalculate_amounts_in_stock_entry": {
 		"signature": "(self, voucher_no, voucher_detail_no)",
-		# ERPNext 16.53.0–16.60.0 — once-per-repost cache for transfer+additional_costs
+		# ERPNext 16.64.2
 		"source_sha256": "94a9334aa95c733351a31d3366b3f5fbe17e0509369655165eb88f28e6b38bb2",
-		"source_sha256_alternates": (
-			# ERPNext 16.51.1–16.52.x — flags.via_repost = True before calculate
-			"55cae6ec45d66989959be4567640a1e3370cb66c5d342c0a3dacafcb1402070b",
-			# ERPNext 16.34.x–16.37 — also db_update incoming rows when additional_costs
-			"d54d175ca9c3a170df15362415fe230b63fe6a55f4ca52b0796fddb7a6e00247",
-			# ERPNext 16.29–16.33 (only voucher_detail_no / FG-scrap / Manufacture|Repack)
-			"62f15a743e48a8ed39d1a004c5c64e23e5a708bb07de82346f14ff39643de0ac",
-		),
 		"must_contain": ("reset_outgoing_rate=False", "calculate_rate_and_amount"),
 	},
 }
 
-# Present only on ERPNext ≤16.37. Validated when the attribute exists.
-_OPTIONAL_FN_FINGERPRINTS = {
-	"is_manufacture_entry_with_sabb": {
-		"signature": "(self, sle)",
-		"source_sha256": "7b6a23a3726b9f5254bf0dfd7a8c2d3d42bf863c7b08a1e90db108ebb68fe61f",
-		"must_contain": ("Manufacture", "Repack"),
-	},
-}
+_OPTIONAL_FN_FINGERPRINTS: dict[str, dict] = {}
+
+
+def _installed_hrms_version() -> str:
+	try:
+		import hrms
+	except ImportError:
+		return ""
+	return getattr(hrms, "__version__", "") or ""
+
+
+def assert_supported_runtime_versions(component: str) -> None:
+	"""Fail closed unless the live runtime is the verified 16.64.2 stack."""
+	import erpnext
+
+	erp_ver = getattr(erpnext, "__version__", "")
+	fr_ver = getattr(frappe, "__version__", "")
+	hrms_ver = _installed_hrms_version()
+	if erp_ver not in _SUPPORTED_ERPNEXT_VERSIONS:
+		raise RuntimeError(
+			_(
+				"{0}: ERPNext {1} is not supported. Only ERPNext {2} is supported."
+			).format(component, erp_ver, SUPPORTED_ERPNEXT_VERSION)
+		)
+	if fr_ver not in _SUPPORTED_FRAPPE_VERSIONS:
+		raise RuntimeError(
+			_(
+				"{0}: Frappe {1} is not supported. Only Frappe {2} is supported."
+			).format(component, fr_ver, SUPPORTED_FRAPPE_VERSION)
+		)
+	if hrms_ver not in _SUPPORTED_HRMS_VERSIONS:
+		raise RuntimeError(
+			_(
+				"{0}: HRMS {1} is not supported. Only HRMS {2} is supported."
+			).format(component, hrms_ver or "<missing>", SUPPORTED_HRMS_VERSION)
+		)
 
 
 def major_minor(version: str | None) -> str:
@@ -632,24 +613,7 @@ def assert_erpnext_riv_rate_patch_supported() -> None:
 	import erpnext
 	import erpnext.stock.stock_ledger as sl
 
-	erp_ver = getattr(erpnext, "__version__", "")
-	fr_ver = getattr(frappe, "__version__", "")
-	erp_mm, fr_mm = major_minor(erp_ver), major_minor(fr_ver)
-
-	if erp_mm not in _SUPPORTED_ERPNEXT_MINOR:
-		raise RuntimeError(
-			_(
-				"IRR RIV rate guard: ERPNext {0} is not on the explicit support allow-list "
-				"({1}). Wrapper not installed."
-			).format(erp_ver, ", ".join(sorted(_SUPPORTED_ERPNEXT_MINOR)))
-		)
-	if fr_mm not in _SUPPORTED_FRAPPE_MINOR:
-		raise RuntimeError(
-			_(
-				"IRR RIV rate guard: Frappe {0} is not on the explicit support allow-list "
-				"({1}). Wrapper not installed."
-			).format(fr_ver, ", ".join(sorted(_SUPPORTED_FRAPPE_MINOR)))
-		)
+	assert_supported_runtime_versions("IRR RIV rate guard")
 
 	cls = sl.update_entries_after
 	live_rate = cls.update_rate_on_stock_entry

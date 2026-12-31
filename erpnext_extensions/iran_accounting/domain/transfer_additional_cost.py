@@ -63,65 +63,25 @@ def additional_cost_by_account(doc) -> dict[str, float]:
 
 
 def split_by_weights(amount: float, weights: list[float], precision: int) -> list[float]:
-	"""Running-total split. Uses Core when present; ERPNext 16.60 has no helper."""
-	try:
-		from erpnext.stock.doctype.stock_entry.stock_entry import split_by_weights as core_split
-	except ImportError:
-		core_split = None
-	if core_split:
-		return core_split(amount, weights, precision)
+	"""Running-total split from ERPNext 16.64.2 Core."""
+	from erpnext.stock.doctype.stock_entry.stock_entry import split_by_weights as core_split
 
-	shares, previous_total, cumulative_weight = [], 0.0, 0.0
-	for weight in weights:
-		cumulative_weight += weight
-		total = flt(amount * cumulative_weight, precision)
-		shares.append(flt(total - previous_total, precision))
-		previous_total = total
-	return shares
-
-
-def legacy_additional_cost_split(doc) -> list[tuple]:
-	"""16.64-shaped Additional Cost split for ERPNext 16.60, which has no Core method.
-
-	ERPNext 16.60 still allocates Additional Cost through
-	``get_additional_cost_allocation``. The 5.9 transfer ledger contract always
-	reads ``get_additional_cost_split``, so this rebuilds the same
-	``(row, account, amount, base_amount)`` tuples from the 16.60 allocation.
-	"""
-	incoming_items, basis, total_basis = doc.get_additional_cost_allocation()
-	if not total_basis:
-		return []
-
-	precision = incoming_items[0].precision("additional_cost")
-	weights = [flt(d.get(basis)) / total_basis for d in incoming_items]
-	costs: dict[str, tuple[float, float]] = {}
-	for cost in doc.get("additional_costs") or []:
-		amount, base_amount = costs.get(cost.expense_account, (0.0, 0.0))
-		costs[cost.expense_account] = (amount + flt(cost.amount), base_amount + flt(cost.base_amount))
-
-	split = []
-	for account, (amount, base_amount) in costs.items():
-		amounts = split_by_weights(amount, weights, precision)
-		base_amounts = split_by_weights(base_amount, weights, precision)
-		for row, row_amount, row_base_amount in zip(incoming_items, amounts, base_amounts, strict=True):
-			split.append((row, account, row_amount, row_base_amount))
-	return split
+	return core_split(amount, weights, precision)
 
 
 def additional_cost_split(doc) -> list[tuple]:
-	"""Return Core or 16.60-compatible Additional Cost shares for a Stock Entry."""
+	"""Return ERPNext 16.64.2 Additional Cost shares for a Stock Entry."""
 	method = getattr(doc, "get_additional_cost_split", None)
-	if callable(method):
-		return method()
-	return split_additional_cost_in_whole_rials(doc, legacy_additional_cost_split(doc))
+	if not callable(method):
+		raise RuntimeError(
+			"ERPNext 16.64.2 StockEntry.get_additional_cost_split is required; "
+			"refusing a compatibility fallback."
+		)
+	return method()
 
 
 def core_has_native_additional_cost_split() -> bool:
-	"""True when installed ERPNext Core defines StockEntry.get_additional_cost_split.
-
-	ERPNext 16.64+ has the method. ERPNext 16.60 does not. Inspect the Core class
-	source so a later extension shim is not mistaken for Core.
-	"""
+	"""True when installed ERPNext Core defines StockEntry.get_additional_cost_split."""
 	import inspect
 
 	from erpnext.stock.doctype.stock_entry.stock_entry import StockEntry
@@ -200,20 +160,9 @@ def collect_transfer_additional_cost_failures(doc, check_gl: bool = True) -> lis
 			failures.append(f"{label} row {row.idx}: additional_cost {row.additional_cost} is negative")
 
 	if not core_has_native_additional_cost_split():
-		# ERPNext 16.60 allocates Additional Cost proportionally and can round
-		# the row/SLE totals away from the declared cost. Keep that Core posting.
-		# The 16.64 exact document/SLE/GL contract runs only when Core itself
-		# provides get_additional_cost_split.
-		if check_gl and doc.docstatus == 1:
-			gl_rows = frappe.get_all(
-				"GL Entry",
-				filters={"voucher_type": doc.doctype, "voucher_no": doc.name, "is_cancelled": 0},
-				fields=["debit", "credit"],
-			)
-			debit = sum(flt(row.debit) for row in gl_rows)
-			credit = sum(flt(row.credit) for row in gl_rows)
-			if debit != credit:
-				failures.append(f"{label}: 16.60 transfer GL debit {debit} != credit {credit}")
+		failures.append(
+			f"{label}: ERPNext 16.64.2 native Additional Cost split is required"
+		)
 		return failures
 
 	total_cost = sum(costs.values())

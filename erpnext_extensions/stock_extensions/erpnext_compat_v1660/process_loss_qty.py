@@ -1,33 +1,16 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
 # License: MIT
 
-"""Temporary ERPNext #70027 / PR #70192 — good qty for Job Card operating cost.
+"""ERPNext 16.64.2 process-loss capability check.
 
-# TEMPORARY ERPNext COMPATIBILITY FIX
-# Upstream issue: ERPNext #70027
-# Upstream fix: PR #70192 (qty) + PR #67807 (component-wise rewrite)
-# Target ERPNext version: 16.60.x (and capability-safe on 16.62.x)
-# REMOVE this compatibility code once the installed ERPNext release
-# includes the official fix and regression tests confirm equivalent behavior.
+Historical note: this module previously installed a 16.60.x backport of
+ERPNext #70027 / PR #70192. That support was removed. ERPNext 16.64.2 Core
+already subtracts Job Card ``process_loss_qty`` and routes component-wise
+costing through ``_get_operation_cost_and_qty``. ``apply_patch()`` records
+that Core capability and never installs the historical wrappers.
 
-Capability matrix
------------------
-ERPNext 16.60.x
-  - ``add_operating_cost_component_wise`` uses inline qty math and
-    ``get_component_operating_cost`` (does **not** call
-    ``_get_operation_cost_and_qty``).
-  - ``_get_operation_cost_and_qty`` does **not** subtract Job Card process loss.
-  - This module therefore patches **both** helpers.
-
-ERPNext 16.62.x (after #67807 / #70192)
-  - Component-wise already routes through ``_get_operation_cost_and_qty`` and
-    ``_split_by_component_rate``; ``get_component_operating_cost`` was removed.
-  - ``_get_operation_cost_and_qty`` already subtracts Job Card ``process_loss_qty``.
-  - Replacing component-wise with the 16.60-style body would call the removed
-    symbol and raise ``AttributeError`` on Record Output. Detection therefore
-    **skips** both replacements when Core already provides the good-qty path.
-
-Detection is source/capability based (not a hard-coded minor version).
+The historical helper bodies remain only so unit tests can prove the
+16.60 formulas are not monkey-patched onto Core.
 """
 
 from __future__ import annotations
@@ -157,18 +140,11 @@ def _resolve_component_operating_cost(bom_mod):
 def add_operating_cost_component_wise(
 	stock_entry, work_order=None, op_expense_account=None, job_card=None
 ):
-	"""16.60 component-wise path with Job Card good-qty cap (PR #70192 intent).
+	"""Historical 16.60 component-wise helper.
 
-	Installed only when Core component-wise does **not** already route through
-	``_get_operation_cost_and_qty``. On ERPNext 16.62+ this function remains
-	available for unit tests / adapters but is not monkey-patched onto Core.
-
-	# TEMPORARY ERPNext COMPATIBILITY FIX
-	# Upstream issue: ERPNext #70027
-	# Upstream fix: PR #70192
-	# Target ERPNext version: 16.60.x
-	# REMOVE this compatibility code once the installed ERPNext release
-	# includes the official fix and regression tests confirm equivalent behavior.
+	This function is retained for unit tests of the removed 16.60 formula.
+	``apply_patch()`` never installs it onto Core. ERPNext 16.64.2 uses the
+	Core costing path.
 	"""
 	import erpnext.manufacturing.doctype.bom.bom as bom_mod
 	from erpnext.stock.doctype.stock_entry.stock_entry import get_consumed_operating_cost
@@ -253,33 +229,32 @@ def add_operating_cost_component_wise(
 
 
 def apply_patch() -> None:
-	"""Idempotently install #70027 patches only when Core still needs them."""
-	# TEMPORARY ERPNext COMPATIBILITY FIX
-	# Upstream issue: ERPNext #70027
-	# Upstream fix: PR #70192 + PR #67807
-	# Target ERPNext version: 16.60.x (capability-safe on 16.62.x)
-	# REMOVE this compatibility code once the installed ERPNext release
-	# includes the official fix and regression tests confirm equivalent behavior.
+	"""Do not install 16.60 manufacturing wrappers.
+
+	ERPNext 16.64.2 already subtracts Job Card process loss in Core. The
+	16.60 backport path is removed. If a leftover wrapper is present in
+	the process, restore Core. If Core lacks that capability, leave Core
+	unchanged rather than installing a 16.60 wrapper.
+	"""
 	import erpnext.manufacturing.doctype.bom.bom as bom_mod
 
-	if core_get_qty_handles_job_card_process_loss(bom_mod):
-		setattr(bom_mod, _ATTR_SKIP_GQ, True)
-	else:
-		if not getattr(bom_mod, _ATTR_FLAG_GQ, False):
-			setattr(bom_mod, _ATTR_ORIG_GQ, bom_mod._get_operation_cost_and_qty)
-			setattr(bom_mod, _ATTR_FLAG_GQ, True)
-		bom_mod._get_operation_cost_and_qty = _get_operation_cost_and_qty
+	if getattr(bom_mod, _ATTR_FLAG_CW, False):
+		orig_cw = getattr(bom_mod, _ATTR_ORIG_CW, None)
+		if orig_cw is not None:
+			bom_mod.add_operating_cost_component_wise = orig_cw
+		for attr in (_ATTR_FLAG_CW, _ATTR_ORIG_CW):
+			if hasattr(bom_mod, attr):
+				delattr(bom_mod, attr)
+		helper = getattr(bom_mod, "get_component_operating_cost", None)
+		if helper is not None and getattr(helper, "__module__", "").startswith("erpnext_extensions"):
+			delattr(bom_mod, "get_component_operating_cost")
+	if getattr(bom_mod, _ATTR_FLAG_GQ, False):
+		orig_gq = getattr(bom_mod, _ATTR_ORIG_GQ, None)
+		if orig_gq is not None:
+			bom_mod._get_operation_cost_and_qty = orig_gq
+		for attr in (_ATTR_FLAG_GQ, _ATTR_ORIG_GQ):
+			if hasattr(bom_mod, attr):
+				delattr(bom_mod, attr)
 
-	if core_component_wise_uses_get_qty(bom_mod):
-		# 16.62+: keep Core component-wise (uses _get_operation_cost_and_qty +
-		# _split_by_component_rate). Do not install the 16.60 body that calls
-		# get_component_operating_cost.
-		setattr(bom_mod, _ATTR_SKIP_CW, True)
-	else:
-		if not getattr(bom_mod, _ATTR_FLAG_CW, False):
-			setattr(bom_mod, _ATTR_ORIG_CW, bom_mod.add_operating_cost_component_wise)
-			setattr(bom_mod, _ATTR_FLAG_CW, True)
-		bom_mod.add_operating_cost_component_wise = add_operating_cost_component_wise
-		# Ensure the helper exists for the 16.60-style path (and any Core remnant).
-		if not hasattr(bom_mod, "get_component_operating_cost"):
-			bom_mod.get_component_operating_cost = get_component_operating_cost
+	setattr(bom_mod, _ATTR_SKIP_GQ, core_get_qty_handles_job_card_process_loss(bom_mod))
+	setattr(bom_mod, _ATTR_SKIP_CW, core_component_wise_uses_get_qty(bom_mod))

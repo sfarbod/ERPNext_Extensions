@@ -1,25 +1,15 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
 # License: MIT
 
-"""Keep leftover draft bundles out of the transfer rate (temporary ERPNext fix).
+"""Transfer-bundle draft filtering for ERPNext 16.64.2.
 
-``SerialandBatchBundle.get_transfer_rates`` values the inward leg of a transfer at the
-rate its outward leg left at. ERPNext (seen on 16.60 through 16.64) reads every outward
-bundle of the row that is not cancelled, drafts included. A draft left over from an earlier
-save has rate 0. When it is read last, a Repost Item Valuation writes rate 0 and amount 0 to
-the submitted inward bundle, while its Stock Ledger Entry keeps the right value.
-
-The wrapper keeps the Core result and only recomputes it from the submitted bundles when
-the row has both submitted and draft outward bundles.
-
-Added cost per unit comes from ``get_transfer_added_cost_per_unit`` when Core has that
-method (16.63+). ERPNext 16.60 computes the same Stock Entry amount inline as
-``additional_cost / transfer_qty`` and has no helper, so the wrapper uses that formula
-instead of calling a missing method.
+ERPNext 16.64.2 Core ``SerialandBatchBundle.get_transfer_rates`` already
+filters leftover draft outward bundles (``docstatus``). The 16.60 wrap
+and the ``additional_cost / transfer_qty`` fallback were removed with
+16.60.0 support. ``apply_patch`` verifies the 16.64.2 Core fingerprint
+and skips the wrap. It never installs a compatibility fallback.
 
 Upstream issue: ERPNext #72799.
-REMOVE once the installed ERPNext filters the drafts itself. ``apply_patch`` already skips
-such a version, and versions without ``get_transfer_rates``.
 """
 
 from __future__ import annotations
@@ -29,7 +19,14 @@ import inspect
 import frappe
 from frappe.utils import flt
 
+from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
+	SUPPORTED_ERPNEXT_VERSION,
+	source_sha256,
+)
+
 MARKER = "_ext_transfer_bundle_draft_rate"
+_ATTR_ORIGINAL = "_ee_original_get_transfer_rates"
+_GET_TRANSFER_RATES_SHA256 = "3575611ed400ccdd73ac19bd23e0d1da90ef2d08ade646e47b79b2e19187c0d1"
 
 
 def core_handles_drafts(fn) -> bool:
@@ -43,21 +40,15 @@ def core_handles_drafts(fn) -> bool:
 def get_transfer_added_cost_per_unit(bundle) -> float:
 	"""Cost a transfer row adds to each stock unit.
 
-	Later ERPNext exposes ``SerialandBatchBundle.get_transfer_added_cost_per_unit``.
-	ERPNext 16.60 has no such method and adds ``additional_cost / transfer_qty`` inside
-	``get_transfer_rates``. Use the Core helper when it exists so later voucher types keep
-	their own added-cost rules.
+	ERPNext 16.64.2 exposes ``SerialandBatchBundle.get_transfer_added_cost_per_unit``.
+	The 16.60 inline ``additional_cost / transfer_qty`` fallback is not used.
 	"""
 	getter = getattr(bundle, "get_transfer_added_cost_per_unit", None)
 	if callable(getter):
 		return flt(getter())
-
-	additional_cost, transfer_qty = frappe.db.get_value(
-		"Stock Entry Detail",
-		bundle.voucher_detail_no,
-		["additional_cost", "transfer_qty"],
+	raise RuntimeError(
+		"ERPNext 16.64.2 SerialandBatchBundle.get_transfer_added_cost_per_unit is required"
 	)
-	return flt(additional_cost) / flt(transfer_qty)
 
 
 def make_get_transfer_rates_wrapper(original):
@@ -96,7 +87,8 @@ def make_get_transfer_rates_wrapper(original):
 
 
 def apply_patch() -> bool:
-	"""Install the wrapper once. Returns True when it is active."""
+	"""Skip the wrap when Core already filters drafts. Never install a 16.60 fallback."""
+	import erpnext
 	from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
 		SerialandBatchBundle,
 	)
@@ -105,9 +97,24 @@ def apply_patch() -> bool:
 	if live is None:
 		return False
 	if getattr(live, MARKER, False):
-		return True
-	if core_handles_drafts(live):
-		return False
+		original = getattr(SerialandBatchBundle, _ATTR_ORIGINAL, None)
+		if original is not None:
+			SerialandBatchBundle.get_transfer_rates = original
+			live = original
+		else:
+			return False
 
-	SerialandBatchBundle.get_transfer_rates = make_get_transfer_rates_wrapper(live)
-	return True
+	if getattr(erpnext, "__version__", "") != SUPPORTED_ERPNEXT_VERSION:
+		return False
+	if not core_handles_drafts(live):
+		return False
+	core_module = "erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle"
+	if getattr(live, "__module__", "") == core_module:
+		digest = source_sha256(live)
+		if digest != _GET_TRANSFER_RATES_SHA256:
+			raise RuntimeError(
+				"ERPNext 16.64.2 SerialandBatchBundle.get_transfer_rates fingerprint "
+				f"{digest} != allow-list {_GET_TRANSFER_RATES_SHA256}. "
+				"Transfer-bundle wrap not installed (fail-closed)."
+			)
+	return False

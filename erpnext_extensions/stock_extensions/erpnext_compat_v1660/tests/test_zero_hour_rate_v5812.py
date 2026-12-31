@@ -166,30 +166,23 @@ class TestApplyPatchV5812(unittest.TestCase):
 		self.assertIs(bom_mod.add_additional_cost, first_aac)
 		self.assertIs(WorkOrder.get_job_card_operating_costs, first_wo)
 
-		if core_wo_handles_zero_hour_rate(WorkOrder):
-			# ERPNext 16.62+: wrappers skipped; Core methods remain bound.
-			self.assertTrue(getattr(WorkOrder, zhr._ATTR_SKIP_WO, False))
-			self.assertTrue(getattr(bom_mod, zhr._ATTR_SKIP_AAC, False))
-			self.assertFalse(getattr(WorkOrder, zhr._ATTR_FLAG_WO, False))
-			self.assertFalse(getattr(bom_mod, zhr._ATTR_FLAG_AAC, False))
-			self.assertIsNot(first_wo, get_job_card_operating_costs)
-			self.assertIsNot(first_aac, add_additional_cost)
-		else:
-			self.assertIs(job_card_mod.add_additional_cost, first_aac)
-			self.assertIs(stock_entry_mod.add_additional_cost, first_aac)
-			self.assertIs(first_wo, get_job_card_operating_costs)
-			self.assertTrue(getattr(WorkOrder, zhr._ATTR_FLAG_WO, False))
-			self.assertTrue(getattr(bom_mod, zhr._ATTR_FLAG_AAC, False))
+		self.assertTrue(core_wo_handles_zero_hour_rate(WorkOrder))
+		self.assertTrue(getattr(WorkOrder, zhr._ATTR_SKIP_WO, False))
+		self.assertTrue(getattr(bom_mod, zhr._ATTR_SKIP_AAC, False))
+		self.assertFalse(getattr(WorkOrder, zhr._ATTR_FLAG_WO, False))
+		self.assertFalse(getattr(bom_mod, zhr._ATTR_FLAG_AAC, False))
+		self.assertIsNot(first_wo, get_job_card_operating_costs)
+		self.assertIsNot(first_aac, add_additional_cost)
 
 	def test_apply_patch_installs_when_core_lacks_zero_hour_fix(self):
+		"""Removed 16.60 path: missing Core capability must not install wrappers."""
 		import erpnext.manufacturing.doctype.bom.bom as bom_mod
 		import erpnext.manufacturing.doctype.job_card.job_card as job_card_mod
 		import erpnext.stock.doctype.stock_entry.stock_entry as stock_entry_mod
 		from erpnext.manufacturing.doctype.work_order.work_order import WorkOrder
 
 		core_wo = WorkOrder.get_job_card_operating_costs
-		core_aac = getattr(bom_mod, zhr._ATTR_ORIG_AAC, None) or bom_mod.add_additional_cost
-		# Clear prior skip/patch markers.
+		core_aac = bom_mod.add_additional_cost
 		for obj, attrs in (
 			(WorkOrder, (zhr._ATTR_FLAG_WO, zhr._ATTR_ORIG_WO, zhr._ATTR_SKIP_WO)),
 			(bom_mod, (zhr._ATTR_FLAG_AAC, zhr._ATTR_ORIG_AAC, zhr._ATTR_SKIP_AAC)),
@@ -200,25 +193,14 @@ class TestApplyPatchV5812(unittest.TestCase):
 
 		with mock.patch.object(zhr, "core_wo_handles_zero_hour_rate", return_value=False):
 			apply_patch()
-			self.assertTrue(getattr(WorkOrder, zhr._ATTR_FLAG_WO))
-			self.assertTrue(getattr(bom_mod, zhr._ATTR_FLAG_AAC))
-			self.assertIs(WorkOrder.get_job_card_operating_costs, get_job_card_operating_costs)
-			self.assertIs(bom_mod.add_additional_cost, add_additional_cost)
-			self.assertIs(job_card_mod.add_additional_cost, add_additional_cost)
-			self.assertIs(stock_entry_mod.add_additional_cost, add_additional_cost)
+			self.assertFalse(getattr(WorkOrder, zhr._ATTR_FLAG_WO, False))
+			self.assertFalse(getattr(bom_mod, zhr._ATTR_FLAG_AAC, False))
+			self.assertIs(WorkOrder.get_job_card_operating_costs, core_wo)
+			self.assertIs(bom_mod.add_additional_cost, core_aac)
+			self.assertIsNot(job_card_mod.add_additional_cost, add_additional_cost)
+			self.assertIsNot(stock_entry_mod.add_additional_cost, add_additional_cost)
+			self.assertFalse(getattr(WorkOrder, zhr._ATTR_SKIP_WO, True))
 
-		# Restore live Core bindings and re-apply real capability detection.
-		WorkOrder.get_job_card_operating_costs = core_wo
-		bom_mod.add_additional_cost = core_aac
-		job_card_mod.add_additional_cost = core_aac
-		stock_entry_mod.add_additional_cost = core_aac
-		for obj, attrs in (
-			(WorkOrder, (zhr._ATTR_FLAG_WO, zhr._ATTR_ORIG_WO, zhr._ATTR_SKIP_WO)),
-			(bom_mod, (zhr._ATTR_FLAG_AAC, zhr._ATTR_ORIG_AAC, zhr._ATTR_SKIP_AAC)),
-		):
-			for attr in attrs:
-				if hasattr(obj, attr):
-					delattr(obj, attr)
 		apply_patch()
 
 	def test_draft_work_order_returns_empty(self):

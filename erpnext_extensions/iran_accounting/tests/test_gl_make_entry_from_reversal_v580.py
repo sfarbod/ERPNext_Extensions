@@ -51,12 +51,14 @@ class TestMakeEntryFingerprintGuard(unittest.TestCase):
 	def test_unsupported_version_blocks(self):
 		fn = mock.Mock()
 		fn.__name__ = "make_entry"
-		with mock.patch.object(erpnext, "__version__", "16.56.0"), mock.patch.object(
-			frappe, "__version__", "16.60.2"
-		):
-			with self.assertRaises(RuntimeError) as ctx:
-				assert_make_entry_patch_supported(fn)
-			self.assertIn("16.56.0", str(ctx.exception))
+		for erp_ver in ("16.56.0", "16.60.0", "16.64.0", "16.64.1", "16.65.0"):
+			with self.subTest(erpnext=erp_ver):
+				with mock.patch.object(erpnext, "__version__", erp_ver), mock.patch.object(
+					frappe, "__version__", "16.68.0"
+				):
+					with self.assertRaises(RuntimeError) as ctx:
+						assert_make_entry_patch_supported(fn)
+					self.assertIn(erp_ver, str(ctx.exception))
 
 	def test_bad_signature_blocks(self):
 		def make_entry(args, adv_adj, update_outstanding, from_repost=False, extra=None):

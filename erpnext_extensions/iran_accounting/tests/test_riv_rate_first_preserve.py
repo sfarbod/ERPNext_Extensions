@@ -97,55 +97,14 @@ class TestRivRateGuardUnit(unittest.TestCase):
 	def test_fingerprints_match_allow_list(self):
 		assert_erpnext_riv_rate_patch_supported()
 		report = collect_fingerprint_report()
-		self.assertIn(
-			report["erpnext_major_minor"],
-			{
-				"16.29",
-				"16.30",
-				"16.31",
-				"16.32",
-				"16.33",
-				"16.34",
-				"16.35",
-				"16.36",
-				"16.37",
-				"16.51",
-				"16.52",
-				"16.53",
-				"16.54",
-				"16.55",
-				"16.60",
-				"16.61",
-				"16.62",
-				"16.63",
-				"16.64",
-			},
-		)
-		self.assertIn(
-			report["frappe_major_minor"],
-			{
-				"16.29",
-				"16.30",
-				"16.31",
-				"16.32",
-				"16.33",
-				"16.34",
-				"16.35",
-				"16.36",
-				"16.52",
-				"16.53",
-				"16.54",
-				"16.60",
-				"16.61",
-				"16.62",
-				"16.63",
-				"16.64",
-				"16.65",
-				"16.66",
-				"16.67",
-				"16.68",
-			},
-		)
+		import erpnext
+		import hrms
+
+		self.assertEqual(erpnext.__version__, "16.64.2")
+		self.assertEqual(frappe.__version__, "16.68.0")
+		self.assertEqual(hrms.__version__, "16.60.3")
+		self.assertEqual(report["erpnext_major_minor"], "16.64")
+		self.assertEqual(report["frappe_major_minor"], "16.68")
 		for name, expected in _FN_FINGERPRINTS.items():
 			got = report["methods"][name]
 			self.assertEqual(got["signature"], expected["signature"], name)
@@ -175,82 +134,27 @@ class TestRivRateGuardUnit(unittest.TestCase):
 		import erpnext
 
 		from erpnext_extensions.iran_accounting.domain.riv_rate_guard import (
-			_SUPPORTED_ERPNEXT_MINOR,
-			_SUPPORTED_FRAPPE_MINOR,
+			_SUPPORTED_ERPNEXT_VERSIONS,
+			_SUPPORTED_FRAPPE_VERSIONS,
 		)
 
-		self.assertTrue(
-			{
-				"16.29",
-				"16.30",
-				"16.31",
-				"16.32",
-				"16.33",
-				"16.34",
-				"16.35",
-				"16.36",
-				"16.37",
-				"16.51",
-				"16.52",
-				"16.53",
-				"16.54",
-				"16.55",
-				"16.60",
-			}.issubset(_SUPPORTED_ERPNEXT_MINOR)
-		)
-		self.assertIn("16.51", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertIn("16.53", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertIn("16.60", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertIn("16.62", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertIn("16.63", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertIn("16.64", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertNotIn("16.38", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertNotIn("16.50", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertNotIn("16.56", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertNotIn("16.65", _SUPPORTED_ERPNEXT_MINOR)
-		self.assertIn("16.52", _SUPPORTED_FRAPPE_MINOR)
-		self.assertIn("16.54", _SUPPORTED_FRAPPE_MINOR)
-		self.assertIn("16.60", _SUPPORTED_FRAPPE_MINOR)
-		self.assertIn("16.63", _SUPPORTED_FRAPPE_MINOR)
-		self.assertIn("16.65", _SUPPORTED_FRAPPE_MINOR)
-		self.assertIn("16.67", _SUPPORTED_FRAPPE_MINOR)
-		self.assertIn("16.68", _SUPPORTED_FRAPPE_MINOR)
-		self.assertNotIn("16.37", _SUPPORTED_FRAPPE_MINOR)
-		self.assertNotIn("16.51", _SUPPORTED_FRAPPE_MINOR)
-		self.assertNotIn("16.55", _SUPPORTED_FRAPPE_MINOR)
-		self.assertNotIn("16.69", _SUPPORTED_FRAPPE_MINOR)
+		self.assertEqual(_SUPPORTED_ERPNEXT_VERSIONS, frozenset({"16.64.2"}))
+		self.assertEqual(_SUPPORTED_FRAPPE_VERSIONS, frozenset({"16.68.0"}))
+		assert_erpnext_riv_rate_patch_supported()
 
-		with mock.patch.object(erpnext, "__version__", "16.51.1"), mock.patch.object(
-			frappe, "__version__", "16.52.0"
-		):
-			assert_erpnext_riv_rate_patch_supported()
-		with mock.patch.object(erpnext, "__version__", "16.37.0"), mock.patch.object(
-			frappe, "__version__", "16.36.1"
-		):
-			assert_erpnext_riv_rate_patch_supported()
-		with mock.patch.object(erpnext, "__version__", "16.38.0"), mock.patch.object(
-			frappe, "__version__", "16.52.0"
-		):
-			with self.assertRaises(RuntimeError) as ctx:
-				assert_erpnext_riv_rate_patch_supported()
-			self.assertIn("16.38.0", str(ctx.exception))
-		with mock.patch.object(erpnext, "__version__", "16.51.1"), mock.patch.object(
-			frappe, "__version__", "16.37.0"
+		for erp_ver in ("16.60.0", "16.64.0", "16.64.1", "16.65.0", "16.65.1", "16.38.0", "not-a-version"):
+			with mock.patch.object(erpnext, "__version__", erp_ver), mock.patch.object(
+				frappe, "__version__", "16.68.0"
+			):
+				with self.assertRaises(RuntimeError) as ctx:
+					assert_erpnext_riv_rate_patch_supported()
+				self.assertIn(erp_ver, str(ctx.exception))
+		with mock.patch.object(erpnext, "__version__", "16.64.2"), mock.patch.object(
+			frappe, "__version__", "16.69.1"
 		):
 			with self.assertRaises(RuntimeError) as ctx:
 				assert_erpnext_riv_rate_patch_supported()
-			self.assertIn("16.37.0", str(ctx.exception))
-		with mock.patch.object(erpnext, "__version__", "16.28.0"), mock.patch.object(
-			frappe, "__version__", "16.36.1"
-		):
-			with self.assertRaises(RuntimeError) as ctx:
-				assert_erpnext_riv_rate_patch_supported()
-			self.assertIn("16.28.0", str(ctx.exception))
-		with mock.patch.object(erpnext, "__version__", "not-a-version"), mock.patch.object(
-			frappe, "__version__", "16.36.1"
-		):
-			with self.assertRaises(RuntimeError):
-				assert_erpnext_riv_rate_patch_supported()
+			self.assertIn("16.69.1", str(ctx.exception))
 
 	def test_valued_source_helper_manufacture_only(self):
 		self.assertTrue(

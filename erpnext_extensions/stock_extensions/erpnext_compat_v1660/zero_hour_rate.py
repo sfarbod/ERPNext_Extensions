@@ -1,32 +1,15 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
 # License: MIT
 
-"""Temporary ERPNext #69519 / PR #69885 — cost Job Cards without a stored rate.
+"""ERPNext 16.64.2 zero-hour Job Card capability check.
 
-# TEMPORARY ERPNext COMPATIBILITY FIX
-# Upstream issue: ERPNext #69519
-# Upstream fix: PR #69885
-# Target ERPNext version: 16.60.x (capability-safe on 16.62.x)
-# REMOVE this compatibility code once the installed ERPNext release
-# includes the official fix and regression tests confirm equivalent behavior.
+Historical note: this module previously installed a 16.60.0 backport of
+ERPNext #69519 / PR #69885. That support was removed. ERPNext 16.64.2 Core
+already costs Job Cards without a stored hour rate. ``apply_patch()``
+records that Core capability and never installs the historical wrappers.
 
-Two upstream changes, adapted for ERPNext 16.60.0:
-
-A. ``WorkOrder.get_job_card_operating_costs`` — when a Job Card has
-   ``hour_rate = 0`` on the operation's own workstation, cost it at the
-   Work Order operation rate; a zero rate on another workstation stays 0
-   (falls back to that workstation's stored rate, which may also be 0).
-
-B. ``bom.add_additional_cost`` — recalculate Work Order operating cost
-   before booking additional costs when a Job Card is present (Record
-   Output), so Job Cards submitted before this fix are costed too.
-
-On ERPNext 16.62+, Core already ships (A) via PR #69885, and Job Card
-Record Output already calls ``calculate_operating_cost()`` immediately
-before ``add_additional_cost``. Capability detection therefore **skips**
-both wrappers when Core's Work Order method already contains the
-``legacy_rate`` Case expression — avoiding duplicate monkey-patches while
-preserving 16.60 behaviour.
+The historical helper bodies remain only so unit tests can prove the
+16.60 formulas are not monkey-patched onto Core.
 """
 
 from __future__ import annotations
@@ -159,53 +142,33 @@ def add_additional_cost(stock_entry, work_order, job_card=None):
 
 
 def apply_patch() -> None:
-	"""Idempotently install #69519 patches only when Core still needs them."""
-	# TEMPORARY ERPNext COMPATIBILITY FIX
-	# Upstream issue: ERPNext #69519
-	# Upstream fix: PR #69885
-	# Target ERPNext version: 16.60.x (capability-safe on 16.62.x)
-	# REMOVE this compatibility code once the installed ERPNext release
-	# includes the official fix and regression tests confirm equivalent behavior.
+	"""Do not install 16.60 zero-hour wrappers.
+
+	ERPNext 16.64.2 Core already costs Job Cards without a stored hour rate.
+	The 16.60 backport path is removed. If a leftover wrapper is present in
+	the process, restore Core and leave it there.
+	"""
 	from erpnext.manufacturing.doctype.work_order.work_order import WorkOrder
 
 	import erpnext.manufacturing.doctype.bom.bom as bom_mod
 	import erpnext.manufacturing.doctype.job_card.job_card as job_card_mod
 	import erpnext.stock.doctype.stock_entry.stock_entry as stock_entry_mod
 
-	if core_wo_handles_zero_hour_rate(WorkOrder):
-		# 16.62+: Core already costs zero-rate Job Cards; Record Output also
-		# recalculates before add_additional_cost. Skip both wrappers.
-		setattr(WorkOrder, _ATTR_SKIP_WO, True)
-		setattr(bom_mod, _ATTR_SKIP_AAC, True)
-		# Undo a prior install (e.g. older extension revision in the same process).
-		if getattr(WorkOrder, _ATTR_FLAG_WO, False):
-			orig_wo = getattr(WorkOrder, _ATTR_ORIG_WO, None)
-			if orig_wo is not None:
-				WorkOrder.get_job_card_operating_costs = orig_wo
-			for attr in (_ATTR_FLAG_WO, _ATTR_ORIG_WO):
-				if hasattr(WorkOrder, attr):
-					delattr(WorkOrder, attr)
-		if getattr(bom_mod, _ATTR_FLAG_AAC, False):
-			orig_aac = getattr(bom_mod, _ATTR_ORIG_AAC, None)
-			if orig_aac is not None:
-				bom_mod.add_additional_cost = orig_aac
-				job_card_mod.add_additional_cost = orig_aac
-				stock_entry_mod.add_additional_cost = orig_aac
-			for attr in (_ATTR_FLAG_AAC, _ATTR_ORIG_AAC):
-				if hasattr(bom_mod, attr):
-					delattr(bom_mod, attr)
-		return
-
-	if not getattr(WorkOrder, _ATTR_FLAG_WO, False):
-		setattr(WorkOrder, _ATTR_ORIG_WO, WorkOrder.get_job_card_operating_costs)
-		setattr(WorkOrder, _ATTR_FLAG_WO, True)
-	WorkOrder.get_job_card_operating_costs = get_job_card_operating_costs
-
-	if not getattr(bom_mod, _ATTR_FLAG_AAC, False):
-		setattr(bom_mod, _ATTR_ORIG_AAC, bom_mod.add_additional_cost)
-		setattr(bom_mod, _ATTR_FLAG_AAC, True)
-	bom_mod.add_additional_cost = add_additional_cost
-	# job_card.py / stock_entry.py import the function by name at module load;
-	# rebind those aliases so Record Output and Manufacture use the wrapper.
-	job_card_mod.add_additional_cost = add_additional_cost
-	stock_entry_mod.add_additional_cost = add_additional_cost
+	setattr(WorkOrder, _ATTR_SKIP_WO, core_wo_handles_zero_hour_rate(WorkOrder))
+	setattr(bom_mod, _ATTR_SKIP_AAC, bool(getattr(WorkOrder, _ATTR_SKIP_WO, False)))
+	if getattr(WorkOrder, _ATTR_FLAG_WO, False):
+		orig_wo = getattr(WorkOrder, _ATTR_ORIG_WO, None)
+		if orig_wo is not None:
+			WorkOrder.get_job_card_operating_costs = orig_wo
+		for attr in (_ATTR_FLAG_WO, _ATTR_ORIG_WO):
+			if hasattr(WorkOrder, attr):
+				delattr(WorkOrder, attr)
+	if getattr(bom_mod, _ATTR_FLAG_AAC, False):
+		orig_aac = getattr(bom_mod, _ATTR_ORIG_AAC, None)
+		if orig_aac is not None:
+			bom_mod.add_additional_cost = orig_aac
+			job_card_mod.add_additional_cost = orig_aac
+			stock_entry_mod.add_additional_cost = orig_aac
+		for attr in (_ATTR_FLAG_AAC, _ATTR_ORIG_AAC):
+			if hasattr(bom_mod, attr):
+				delattr(bom_mod, attr)

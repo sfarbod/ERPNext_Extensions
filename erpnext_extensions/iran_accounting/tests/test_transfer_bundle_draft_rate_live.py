@@ -1,5 +1,5 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
-"""Live Serial and Batch Bundle transfer-rate checks for ERPNext 16.60 / 16.64."""
+"""Live Serial and Batch Bundle transfer-rate checks for ERPNext 16.64.2."""
 
 from __future__ import annotations
 
@@ -29,11 +29,9 @@ class TestTransferBundleDraftRateLive(unittest.TestCase):
 
 	def test_patch_matches_runtime_core(self):
 		live = SerialandBatchBundle.get_transfer_rates
-		if getattr(live, MARKER, False):
-			# Wrapper is installed only when Core itself does not filter drafts.
-			self.assertFalse(self.has_helper)
-			return
+		self.assertFalse(getattr(live, MARKER, False))
 		self.assertTrue(core_handles_drafts(live))
+		self.assertTrue(self.has_helper)
 
 	def test_reported_row_additional_cost_is_preserved(self):
 		if not frappe.db.exists("Stock Entry", REPORTED_STOCK_ENTRY):
@@ -45,21 +43,17 @@ class TestTransferBundleDraftRateLive(unittest.TestCase):
 			["name", "item_code", "additional_cost", "transfer_qty"],
 			as_dict=True,
 		)
-		bundle = frappe._dict(voucher_detail_no=row.name)
-		if self.has_helper:
-			live_bundle = SerialandBatchBundle(
-				{
-					"doctype": "Serial and Batch Bundle",
-					"voucher_type": "Stock Entry",
-					"voucher_detail_no": row.name,
-					"item_code": row.item_code,
-				}
-			)
-			expected = flt(live_bundle.get_transfer_added_cost_per_unit())
-		else:
-			expected = flt(row.additional_cost) / flt(row.transfer_qty)
-
-		self.assertEqual(get_transfer_added_cost_per_unit(bundle), expected)
+		self.assertTrue(self.has_helper)
+		live_bundle = SerialandBatchBundle(
+			{
+				"doctype": "Serial and Batch Bundle",
+				"voucher_type": "Stock Entry",
+				"voucher_detail_no": row.name,
+				"item_code": row.item_code,
+			}
+		)
+		expected = flt(live_bundle.get_transfer_added_cost_per_unit())
+		self.assertEqual(get_transfer_added_cost_per_unit(live_bundle), expected)
 		self.assertEqual(expected, 0.0)
 
 	def test_submitted_inward_rate_ignores_leftover_draft(self):

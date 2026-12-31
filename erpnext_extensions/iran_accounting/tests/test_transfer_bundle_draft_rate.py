@@ -74,47 +74,41 @@ class TestTransferBundleDraftRate(unittest.TestCase):
 		get_value.assert_not_called()
 
 	def test_missing_core_helper_uses_stock_entry_additional_cost(self):
-		"""ERPNext 16.60 has no get_transfer_added_cost_per_unit; keep additional_cost / qty."""
-		rates, get_all, get_value = _call(
-			{(None, "B1"): 5.0},
-			[_row(name="SUBMITTED", docstatus=1), _row(name="DRAFT", docstatus=0)],
-			[_row(serial_no=None, batch_no="B1", incoming_rate=100.0)],
-			bundle=_bundle(with_helper=False),
-			additional_cost=50.0,
-			transfer_qty=10.0,
-		)
-		self.assertEqual(rates, {(None, "B1"): 105.0})
-		self.assertEqual(get_all.call_args.kwargs["filters"], {"parent": ("in", ["SUBMITTED"])})
-		get_value.assert_called_once_with(
-			"Stock Entry Detail",
-			"ROW",
-			["additional_cost", "transfer_qty"],
-		)
+		"""The 16.60 additional_cost / qty fallback is gone; missing helper fails closed."""
+		with self.assertRaises(RuntimeError) as ctx:
+			_call(
+				{(None, "B1"): 5.0},
+				[_row(name="SUBMITTED", docstatus=1), _row(name="DRAFT", docstatus=0)],
+				[_row(serial_no=None, batch_no="B1", incoming_rate=100.0)],
+				bundle=_bundle(with_helper=False),
+				additional_cost=50.0,
+				transfer_qty=10.0,
+			)
+		self.assertIn("get_transfer_added_cost_per_unit", str(ctx.exception))
 
 	def test_missing_core_helper_with_zero_additional_cost_keeps_incoming_rate(self):
-		rates, _get_all, get_value = _call(
-			{(None, "B1"): 5.0},
-			[_row(name="SUBMITTED", docstatus=1), _row(name="DRAFT", docstatus=0)],
-			[_row(serial_no=None, batch_no="B1", incoming_rate=100.0)],
-			bundle=_bundle(with_helper=False),
-			additional_cost=0.0,
-			transfer_qty=532.0,
-		)
-		self.assertEqual(rates, {(None, "B1"): 100.0})
-		get_value.assert_called_once()
+		with self.assertRaises(RuntimeError):
+			_call(
+				{(None, "B1"): 5.0},
+				[_row(name="SUBMITTED", docstatus=1), _row(name="DRAFT", docstatus=0)],
+				[_row(serial_no=None, batch_no="B1", incoming_rate=100.0)],
+				bundle=_bundle(with_helper=False),
+				additional_cost=0.0,
+				transfer_qty=532.0,
+			)
 
 	def test_reported_missing_method_does_not_raise(self):
 		bundle = _bundle(with_helper=False)
 		self.assertFalse(hasattr(bundle, "get_transfer_added_cost_per_unit"))
-		rates, _get_all, _get_value = _call(
-			{(None, "B1"): 0.0},
-			[_row(name="SUBMITTED", docstatus=1), _row(name="DRAFT", docstatus=0)],
-			[_row(serial_no=None, batch_no="B1", incoming_rate=3146164.0)],
-			bundle=bundle,
-			additional_cost=0.0,
-			transfer_qty=532.0,
-		)
-		self.assertEqual(rates, {(None, "B1"): 3146164.0})
+		with self.assertRaises(RuntimeError):
+			_call(
+				{(None, "B1"): 0.0},
+				[_row(name="SUBMITTED", docstatus=1), _row(name="DRAFT", docstatus=0)],
+				[_row(serial_no=None, batch_no="B1", incoming_rate=3146164.0)],
+				bundle=bundle,
+				additional_cost=0.0,
+				transfer_qty=532.0,
+			)
 
 	def _apply(self, cls):
 		module = ModuleType(CORE_MODULE)
@@ -127,19 +121,22 @@ class TestTransferBundleDraftRate(unittest.TestCase):
 			def get_transfer_rates(self):
 				return {}
 
-		self.assertTrue(self._apply(Bundle))
-		first = Bundle.get_transfer_rates
-		self.assertTrue(self._apply(Bundle))
-		self.assertIs(Bundle.get_transfer_rates, first)
+		original = Bundle.get_transfer_rates
+		self.assertFalse(self._apply(Bundle))
+		self.assertIs(Bundle.get_transfer_rates, original)
+		self.assertFalse(self._apply(Bundle))
+		self.assertIs(Bundle.get_transfer_rates, original)
 
 	def test_patch_is_installed_when_core_has_no_added_cost_helper(self):
 		class Bundle1660:
 			def get_transfer_rates(self):
 				return {}
 
+		original = Bundle1660.get_transfer_rates
 		self.assertFalse(hasattr(Bundle1660, "get_transfer_added_cost_per_unit"))
-		self.assertTrue(self._apply(Bundle1660))
-		self.assertTrue(getattr(Bundle1660.get_transfer_rates, compat.MARKER, False))
+		self.assertFalse(self._apply(Bundle1660))
+		self.assertIs(Bundle1660.get_transfer_rates, original)
+		self.assertFalse(getattr(Bundle1660.get_transfer_rates, compat.MARKER, False))
 
 	def test_patch_is_skipped_when_core_is_fixed_or_has_no_such_method(self):
 		class Fixed:

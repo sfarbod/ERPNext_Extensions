@@ -1,5 +1,7 @@
 # erpnext_extensions 5.8.0
 
+> Current policy correction: erpnext_extensions **5.9.6** supports ERPNext **16.64.2** only. The ERPNext 16.60 support described in this historical 5.8.0 note is not current support.
+
 ## ERPNext / Frappe v16.60 Compatibility Migration
 
 ### 1. Release overview
