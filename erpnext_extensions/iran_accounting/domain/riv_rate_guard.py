@@ -372,9 +372,11 @@ def apply_riv_rate_and_recalculate_atomically(
 # v5.9.6 compatibility-policy correction: exact versions only.
 # Minor matching previously accepted every 16.64.x patch and older allow-listed
 # minors, including 16.60.0. Those versions are now rejected.
+# v5.9.7: Frappe 16.68.0 -> 16.69.1 (the version in the official ERPNext 16.64.2
+# image), HRMS 16.60.3 -> 16.62.0.
 SUPPORTED_ERPNEXT_VERSION = "16.64.2"
-SUPPORTED_FRAPPE_VERSION = "16.68.0"
-SUPPORTED_HRMS_VERSION = "16.60.3"
+SUPPORTED_FRAPPE_VERSION = "16.69.1"
+SUPPORTED_HRMS_VERSION = "16.62.0"
 _SUPPORTED_ERPNEXT_VERSIONS = frozenset({SUPPORTED_ERPNEXT_VERSION})
 _SUPPORTED_FRAPPE_VERSIONS = frozenset({SUPPORTED_FRAPPE_VERSION})
 _SUPPORTED_HRMS_VERSIONS = frozenset({SUPPORTED_HRMS_VERSION})
@@ -412,7 +414,8 @@ _SUPPORTED_FRAPPE_MINOR = _SUPPORTED_FRAPPE_VERSIONS
 # ERPNext 16.64.2 / Frappe 16.68.0: update_rate / recalculate fingerprints
 # identical to 16.64.1 (revalidated on tagged 16.64.2 sources and live
 # ERPNext 16.64.2 / Frappe 16.68.0). Only ERPNext 16.64.2 is supported.
-# Frappe 16.69 remains blocked. Older fingerprint alternates were removed
+# Frappe 16.69.1 / HRMS 16.62.0: ERPNext is unchanged, so are the fingerprints
+# (revalidated on that runtime). Older fingerprint alternates were removed
 # with the 16.60.0 and earlier-minor compatibility paths.
 _FN_FINGERPRINTS = {
 	"update_rate_on_stock_entry": {

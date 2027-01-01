@@ -54,7 +54,7 @@ class TestMakeEntryFingerprintGuard(unittest.TestCase):
 		for erp_ver in ("16.56.0", "16.60.0", "16.64.0", "16.64.1", "16.65.0"):
 			with self.subTest(erpnext=erp_ver):
 				with mock.patch.object(erpnext, "__version__", erp_ver), mock.patch.object(
-					frappe, "__version__", "16.68.0"
+					frappe, "__version__", "16.69.1"
 				):
 					with self.assertRaises(RuntimeError) as ctx:
 						assert_make_entry_patch_supported(fn)
