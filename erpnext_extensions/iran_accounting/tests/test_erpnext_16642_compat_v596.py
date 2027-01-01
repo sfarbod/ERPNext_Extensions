@@ -1,5 +1,5 @@
 # Copyright (c) 2026, ERPNext Extensions contributors
-"""v5.9.6 — ERPNext 16.64.2-only compatibility and fail-closed guards."""
+"""v5.9.7 — ERPNext 16.64.2-only compatibility and fail-closed guards."""
 
 from __future__ import annotations
 
@@ -63,27 +63,29 @@ _REJECTED_ERPNEXT = (
 
 class TestErpnext16642CompatV596(unittest.TestCase):
 	def test_version(self):
-		self.assertEqual(__version__, "5.9.6")
+		self.assertEqual(__version__, "5.9.7")
 
 	def test_exact_version_policy(self):
 		self.assertEqual(SUPPORTED_ERPNEXT_VERSION, "16.64.2")
-		self.assertEqual(SUPPORTED_FRAPPE_VERSION, "16.68.0")
-		self.assertEqual(SUPPORTED_HRMS_VERSION, "16.60.3")
+		self.assertEqual(SUPPORTED_FRAPPE_VERSION, "16.69.1")
+		self.assertEqual(SUPPORTED_HRMS_VERSION, "16.62.0")
 		self.assertEqual(_SUPPORTED_ERPNEXT_VERSIONS, frozenset({"16.64.2"}))
-		self.assertEqual(_SUPPORTED_FRAPPE_VERSIONS, frozenset({"16.68.0"}))
-		self.assertEqual(_SUPPORTED_HRMS_VERSIONS, frozenset({"16.60.3"}))
+		self.assertEqual(_SUPPORTED_FRAPPE_VERSIONS, frozenset({"16.69.1"}))
+		self.assertEqual(_SUPPORTED_HRMS_VERSIONS, frozenset({"16.62.0"}))
 		self.assertNotIn("16.60.0", _SUPPORTED_ERPNEXT_VERSIONS)
 		self.assertNotIn("16.64.0", _SUPPORTED_ERPNEXT_VERSIONS)
 		self.assertNotIn("16.64.1", _SUPPORTED_ERPNEXT_VERSIONS)
 		self.assertNotIn("16.65.0", _SUPPORTED_ERPNEXT_VERSIONS)
+		self.assertNotIn("16.68.0", _SUPPORTED_FRAPPE_VERSIONS)
 		self.assertNotIn("16.69.0", _SUPPORTED_FRAPPE_VERSIONS)
+		self.assertNotIn("16.60.3", _SUPPORTED_HRMS_VERSIONS)
 		self.assertNotIn("16.60", _SUPPORTED_ERPNEXT_VERSIONS)
 		self.assertNotIn("16.64", _SUPPORTED_ERPNEXT_VERSIONS)
 
 	def test_live_runtime_is_the_verified_stack(self):
 		self.assertEqual(erpnext.__version__, "16.64.2")
-		self.assertEqual(frappe.__version__, "16.68.0")
-		self.assertEqual(hrms.__version__, "16.60.3")
+		self.assertEqual(frappe.__version__, "16.69.1")
+		self.assertEqual(hrms.__version__, "16.62.0")
 		assert_supported_runtime_versions("compat test")
 		assert_erpnext_riv_rate_patch_supported()
 		assert_erpnext_uvr_regional_patch_supported()
@@ -92,7 +94,7 @@ class TestErpnext16642CompatV596(unittest.TestCase):
 		for erp_ver in _REJECTED_ERPNEXT:
 			with self.subTest(erpnext=erp_ver):
 				with mock.patch.object(erpnext, "__version__", erp_ver), mock.patch.object(
-					frappe, "__version__", "16.68.0"
+					frappe, "__version__", "16.69.1"
 				):
 					with self.assertRaises(RuntimeError) as ctx:
 						assert_supported_runtime_versions("compat test")
@@ -106,11 +108,11 @@ class TestErpnext16642CompatV596(unittest.TestCase):
 
 	def test_unsupported_frappe_and_hrms_are_rejected_by_runtime_guards(self):
 		with mock.patch.object(erpnext, "__version__", "16.64.2"), mock.patch.object(
-			frappe, "__version__", "16.69.1"
+			frappe, "__version__", "16.68.0"
 		):
 			with self.assertRaises(RuntimeError) as ctx:
 				assert_supported_runtime_versions("compat test")
-			self.assertIn("16.69.1", str(ctx.exception))
+			self.assertIn("16.68.0", str(ctx.exception))
 			with self.assertRaises(RuntimeError):
 				assert_erpnext_riv_rate_patch_supported()
 			with self.assertRaises(RuntimeError):
